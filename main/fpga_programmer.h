@@ -78,9 +78,11 @@ size_t fpga_file_info(char *buf, size_t size);
 // connected. FPGA_STREAM then waits for data.
 esp_err_t fpga_start(fpga_action_t action, uint32_t entry, jtag_speed_t speed);
 
-// Never waits. ESP_ERR_INVALID_SIZE: no room, ESP_ERR_INVALID_STATE: the
-// action has ended.
-esp_err_t fpga_stream_write(const void *data, size_t len);
+// Never waits. Pieces are numbered from 0. A repeated piece is ignored, so the
+// sender can try again when it got no answer. ESP_ERR_INVALID_SIZE: no room,
+// ESP_ERR_INVALID_STATE: the action has ended, ESP_ERR_INVALID_ARG: a piece
+// is missing.
+esp_err_t fpga_stream_write(uint32_t number, const void *data, size_t len);
 
 // Stops FPGA_PLAY and FPGA_STREAM. DirectC actions cannot be stopped.
 void fpga_cancel(void);

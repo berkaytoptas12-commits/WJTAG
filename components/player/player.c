@@ -1,6 +1,7 @@
 /*
  * SPDX-License-Identifier: MIT
  */
+#include <stdio.h>
 #include <string.h>
 #include "internal.h"
 
@@ -19,6 +20,19 @@ static uint32_t crc32(const uint8_t *data, size_t len)
 		crc = crc >> 4 ^ table[crc & 15];
 	}
 	return ~crc;
+}
+
+static uint32_t reported_khz;
+
+void player_limit_khz(const player_callbacks_t *cb, uint32_t khz)
+{
+	jtag_limit_khz(khz);
+	if (khz != 0 && khz != reported_khz) {
+		char text[64];
+		snprintf(text, sizeof(text), "Dosyanın hız sınırı: %lu kHz\n", (unsigned long)khz);
+		cb->log(cb->ctx, text);
+	}
+	reported_khz = khz;
 }
 
 static bool inside(uint32_t offset, uint32_t len, uint32_t size)
@@ -57,6 +71,7 @@ bool player_check(const uint8_t *program, size_t available, size_t *size)
 player_result_t player_run(const uint8_t *program, uint32_t action, const player_callbacks_t *cb)
 {
 	player_header_t h;
+	reported_khz = 0;
 	memcpy(&h, program, sizeof(h));
 	if (h.kind == PLAYER_STAPL)
 		return vm_run(program, action, cb);
@@ -66,6 +81,7 @@ player_result_t player_run(const uint8_t *program, uint32_t action, const player
 player_result_t player_run_stream(const player_callbacks_t *cb)
 {
 	player_header_t h;
+	reported_khz = 0;
 	if (!cb->read(cb->ctx, &h, sizeof(h)))
 		return player_result(PLAYER_STREAM_LOST, 0);
 	if (!header_ok(&h) || h.kind != PLAYER_SVF)

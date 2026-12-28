@@ -51,6 +51,12 @@ void pins_start(bool spi)
 	pin_tms(1);
 	pin_tdi(1);
 	pin_trst(1);
+	/* Slow edges ring less. Ringing on TCK would look like extra clocks. */
+	const gpio_drive_cap_t strength = spi ? GPIO_DRIVE_CAP_1 : GPIO_DRIVE_CAP_0;
+	gpio_set_drive_capability(CONFIG_JTAG_GPIO_TCK, strength);
+	gpio_set_drive_capability(CONFIG_JTAG_GPIO_TMS, strength);
+	gpio_set_drive_capability(CONFIG_JTAG_GPIO_TDI, strength);
+	gpio_set_drive_capability(CONFIG_JTAG_GPIO_TRST, strength);
 	gpio_config(&out);
 	gpio_config(&in);
 
@@ -91,6 +97,8 @@ void pins_stop(void)
 				BIT64(CONFIG_JTAG_GPIO_TDI) | BIT64(CONFIG_JTAG_GPIO_TDO) |
 				BIT64(CONFIG_JTAG_GPIO_TRST),
 		.mode = GPIO_MODE_INPUT,
+		/* Weak enough for another programmer, but the lines do not float. */
+		.pull_up_en = GPIO_PULLUP_ENABLE,
 	};
 	gpio_config(&off);
 }

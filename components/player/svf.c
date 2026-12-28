@@ -189,7 +189,7 @@ player_result_t svf_run(const uint8_t *code, size_t code_len, uint32_t scan_byte
 				jtag_goto(end);
 			}
 		} else if (op == OP_FREQUENCY) {
-			jtag_limit_khz(get_number(&r));
+			player_limit_khz(cb, get_number(&r));
 		} else if (op == OP_TRST) {
 			jtag_trst(get_byte(&r) != 0);
 		} else if (op == OP_PROGRESS) {

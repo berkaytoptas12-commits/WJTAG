@@ -626,7 +626,7 @@ static bool execute(vm_t *vm, uint8_t op, int32_t *exit_code)
 		break;
 	}
 	case OP_FREQUENCY:
-		jtag_limit_khz(positive(vm, pop(vm)) / 1000);
+		player_limit_khz(vm->cb, positive(vm, pop(vm)) / 1000);
 		break;
 	case OP_TRST: {
 		const uint32_t us = positive(vm, pop(vm));

@@ -1083,20 +1083,33 @@ let stopped = false;
 
 async function sendStream(file) {
   const pause = ms => new Promise(r => setTimeout(r, ms));
-  let room = 0;
+  let room = 0, number = 0;
+  // Wi-Fi loses a request or an answer now and then. Pieces are numbered, so
+  // asking again is safe. The board gives up after 30 seconds without data.
+  const ask = async (url, options, timeout) => {
+    for (const start = Date.now(); ;) {
+      try {
+        const r = await fetch(url, {...options, signal: AbortSignal.timeout(timeout)});
+        return [r.status, await r.text()];
+      } catch (e) {
+        if (stopped || Date.now() - start > 25000) throw new FileError('Karta ulaşılamıyor, işlem yarıda kaldı');
+        await pause(300);
+      }
+    }
+  };
   // Returns false once the board has stopped the action.
   const send = async piece => {
     for (;;) {
       while (room < piece.length) {
         if (stopped) return false;
-        const s = await (await fetch('/api/status', {signal: AbortSignal.timeout(8000)})).json();
+        const s = JSON.parse((await ask('/api/status', {}, 5000))[1]);
         if (s.state !== 'running') return false;
         room = s.room;
         if (room < piece.length) await pause(30);
       }
-      const r = await fetch('/api/stream', {method: 'POST', headers: {'X-JTAG': '1'}, body: piece, signal: AbortSignal.timeout(20000)});
-      if (r.ok) { room = Number(await r.text()); return true; }
-      if (r.status !== 503) return false;
+      const [status, text] = await ask('/api/stream?n=' + number, {method: 'POST', headers: {'X-JTAG': '1'}, body: piece}, 8000);
+      if (status === 200) { number++; room = Number(text); return true; }
+      if (status !== 503) return false;
       room = 0;
     }
   };

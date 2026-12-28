@@ -98,7 +98,7 @@ function actions() {
 }
 
 function describe() {
-  if (streamFile) return `${streamFile.name} (${megabytes(streamFile.size)}) karta sığmıyor. Çalışırken bilgisayardan gönderilecek: Wi-Fi koparsa işlem yarıda kalır.`;
+  if (streamFile) return `${streamFile.name} (${megabytes(streamFile.size)}) karta sığmıyor. Çalışırken bilgisayardan gönderilecek: Wi-Fi uzun süre koparsa işlem yarıda kalır.`;
   const f = status.file;
   if (status.state === 'uploading') return 'Dosya yükleniyor…';
   if (f.kind === 'none') return `Kartta dosya yok. DAT, STAPL (.stp) veya SVF seç. MPF300 için DAT öneriliyor. En fazla ${megabytes(f.max)}.`;

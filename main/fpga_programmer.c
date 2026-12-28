@@ -12,6 +12,7 @@
 #include "freertos/task.h"
 #include "esp_check.h"
 #include "esp_partition.h"
+#include "esp_system.h"
 #include "esp_timer.h"
 
 #include "directc.h"
@@ -39,6 +40,7 @@ static size_t log_len;
 static size_t upload_size, upload_pos, upload_erased;
 
 static StreamBufferHandle_t stream;     // Exists while FPGA_STREAM runs.
+static uint32_t stream_pieces;          // Received so far.
 static atomic_bool cancel;
 static uint32_t action_entry;
 static jtag_speed_t action_speed;
@@ -285,11 +287,12 @@ static void action_task(void *arg)
             (end - start) / 1000000, (end - start) / 100000 % 10);
     on_log(NULL, text);
     printf("FPGA action %d: error %d, detail %ld, IDCODE %08lX, %lld ms, "
-            "%s %lu kHz, stack left %u.\n", action, result.error,
+            "%s %lu kHz, stack left %u, lowest free heap %lu.\n", action, result.error,
             (long)result.detail, (unsigned long)result.idcode,
             (end - start) / 1000, speed.spi ? "SPI" : "GPIO",
             (unsigned long)speed.khz,
-            (unsigned)uxTaskGetStackHighWaterMark(NULL));
+            (unsigned)uxTaskGetStackHighWaterMark(NULL),
+            (unsigned long)esp_get_minimum_free_heap_size());
 
     xSemaphoreTake(lock, portMAX_DELAY);
     StreamBufferHandle_t old = stream;
@@ -339,6 +342,7 @@ esp_err_t fpga_start(fpga_action_t action, uint32_t entry, jtag_speed_t speed)
         status.has_result = false;
         log_len = 0;
         stream = buffer;
+        stream_pieces = 0;
         xSemaphoreGive(lock);
         atomic_store(&cancel, false);
         action_entry = entry;
@@ -363,17 +367,23 @@ esp_err_t fpga_start(fpga_action_t action, uint32_t entry, jtag_speed_t speed)
     return err;
 }
 
-esp_err_t fpga_stream_write(const void *data, size_t len)
+esp_err_t fpga_stream_write(uint32_t number, const void *data, size_t len)
 {
     esp_err_t err = ESP_OK;
     // The lock keeps the task from deleting the buffer meanwhile.
     xSemaphoreTake(lock, portMAX_DELAY);
     if (stream == NULL)
         err = ESP_ERR_INVALID_STATE;
-    else if (xStreamBufferSpacesAvailable(stream) < len)
-        err = ESP_ERR_INVALID_SIZE;
-    else
-        xStreamBufferSend(stream, data, len, 0);
+    else if (number > stream_pieces)
+        err = ESP_ERR_INVALID_ARG;
+    else if (number == stream_pieces) {
+        if (xStreamBufferSpacesAvailable(stream) < len) {
+            err = ESP_ERR_INVALID_SIZE;
+        } else {
+            xStreamBufferSend(stream, data, len, 0);
+            stream_pieces++;
+        }
+    }
     xSemaphoreGive(lock);
     return err;
 }

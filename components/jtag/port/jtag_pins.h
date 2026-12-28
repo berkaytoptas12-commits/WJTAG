@@ -17,7 +17,8 @@ extern uint32_t pins_half_cycles;
 
 /* All outputs high, TDO input. With spi, also prepares the SPI controller. */
 void pins_start(bool spi);
-/* All pins become inputs, so another programmer can use the bus. */
+/* All pins become inputs with weak pull-ups, so another programmer can use the
+ * bus. */
 void pins_stop(void);
 void pins_set_khz(uint32_t khz);
 void pins_delay_us(uint32_t us);

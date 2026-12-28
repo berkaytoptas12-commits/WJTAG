@@ -9,7 +9,8 @@
  *   POST /api/image     file as raw body: .dat, or compiled by loader.js
  *   POST /api/run?action=identify|device_info|program|verify|erase|play|stream
  *                 &entry=<STAPL action> &spi=0|1 &khz=<TCK limit>
- *   POST /api/stream    a piece of a streamed SVF program, if there is room
+ *   POST /api/stream?n= piece number n of a streamed SVF program, if there is
+ *                       room
  *   POST /api/cancel
  *
  * There is no login: whoever is on the network may program the FPGA, as with
@@ -247,8 +248,12 @@ static esp_err_t run_handler(httpd_req_t *req)
 // page only sends what fits, see "room" in /api/status and in the answer.
 static esp_err_t stream_handler(httpd_req_t *req)
 {
+    char query[32];
+
     if (!is_own_request(req))
         return send_text(req, "403 Forbidden", "İzin yok");
+    if (httpd_req_get_url_query_str(req, query, sizeof(query)) != ESP_OK)
+        return send_text(req, "400 Bad Request", "Parça numarası yok");
     if (req->content_len == 0 || req->content_len > STREAM_PIECE_MAX) {
         send_text(req, "413 Content Too Large", "Parça boyutu hatalı");
         return ESP_FAIL;
@@ -271,7 +276,7 @@ static esp_err_t stream_handler(httpd_req_t *req)
         }
         len += n;
     }
-    const esp_err_t err = fpga_stream_write(buf, len);
+    const esp_err_t err = fpga_stream_write(query_number(query, "n", UINT32_MAX), buf, len);
     free(buf);
     if (err == ESP_ERR_INVALID_SIZE)
         return send_text(req, "503 Service Unavailable", "Yer yok");

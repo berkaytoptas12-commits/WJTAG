@@ -72,7 +72,7 @@ ayarlarını siler ve yeni bir şifre üretilir. Dokunmatik sürümde (ESP32-S3-
 |---|---|---|
 | **DAT** | Microchip'in DirectC kodu kartta çalışır | **Önerilen.** Yaklaşık 9 MB, karta sığar |
 | **STAPL** (`.stp`) | Tarayıcı derler, kart çalıştırır. İşlemler (PROGRAM, VERIFY, DEVICE_INFO...) düğme olur | Metin olarak sığmaz, derlenince yaklaşık 9 MB olur ve sığar |
-| **SVF** | Tarayıcı derler | Sığmaz: çalışırken bilgisayardan gönderilir. Wi-Fi koparsa yarıda kalır |
+| **SVF** | Tarayıcı derler | Sığmaz: çalışırken bilgisayardan gönderilir. Wi-Fi 25 saniyeden uzun koparsa yarıda kalır |
 
 SVF hazır olmayı bekleyemez, yalnızca sabit süre bekler; hata olunca da nedenini söylemez. Bu yüzden
 PolarFire'da DAT veya STAPL kullan. SVF ve STAPL başka üreticilerin aygıtlarında da çalışır.
@@ -87,6 +87,9 @@ SPI seçilince kart önce aynı deneme verisini hem GPIO hem SPI ile zincirden g
 Fark varsa hızı yarıya indirir, 1 MHz'te de olmazsa GPIO'ya döner. Kullanılan hız günlüğün ilk
 satırında yazar. SPI yolu gerçek donanımda henüz denenmedi: önce GPIO ile başarılı ol, sonra SPI'yı dene.
 Libero dosyalarına göre MPF300T'nin TCK sınırı 25 MHz'tir.
+
+STAPL ve SVF dosyaları kendi hız sınırını da koyabilir; kart ikisinden düşük olanı kullanır. İncelenen Libero
+STAPL dosyasında bu sınır 4 MHz'tir. Günlükte `Dosyanın hız sınırı` satırında görünür. DAT'ta böyle bir sınır yoktur.
 
 ### Bilmen gerekenler
 

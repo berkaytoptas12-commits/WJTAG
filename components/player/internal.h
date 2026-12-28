@@ -15,6 +15,9 @@ static inline player_result_t player_result(player_error_t error, int32_t detail
 	return (player_result_t){.error = error, .detail = detail};
 }
 
+/* FREQUENCY of a file. Tells the user why the chosen speed is not reached. */
+void player_limit_khz(const player_callbacks_t *cb, uint32_t khz);
+
 /* Bits are numbered from bit 0 of byte 0. */
 static inline bool bit_get(const uint8_t *data, uint32_t bit)
 {
