@@ -1,0 +1,44 @@
+name: Build and test
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: PolarFire programmer against the simulated FPGA
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Fetch Microchip's original program as reference
+        run: |
+          git clone -q https://github.com/microchip-fpga/directc "$RUNNER_TEMP/directc"
+          git -C "$RUNNER_TEMP/directc" checkout -q 4803af3
+      - run: test/fpga/run_tests.sh "$RUNNER_TEMP/directc"
+
+  firmware:
+    name: Firmware (${{ matrix.board }})
+    runs-on: ubuntu-latest
+    container: espressif/idf:v6.0.2
+    strategy:
+      fail-fast: false
+      matrix:
+        board: [ws_s3_lcd_1_28, ws_s3_touch_lcd_1_28]
+    env:
+      IDF_PRESET: board_${{ matrix.board }}
+    steps:
+      - uses: actions/checkout@v5
+      - name: Build
+        shell: bash
+        run: |
+          git config --global --add safe.directory '*'
+          . "$IDF_PATH/export.sh"
+          idf.py build
+          cd "build/${{ matrix.board }}"
+          python -m esptool --chip esp32s3 merge-bin -o "$GITHUB_WORKSPACE/${{ matrix.board }}.bin" @flash_args
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.board }}
+          path: ${{ matrix.board }}.bin
