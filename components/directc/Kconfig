@@ -1,0 +1,23 @@
+menu "PolarFire programmer (Microchip DirectC)"
+    config DIRECTC_GPIO_TCK
+        int "GPIO number for TCK"
+        default 15
+    config DIRECTC_GPIO_TMS
+        int "GPIO number for TMS"
+        default 16
+    config DIRECTC_GPIO_TDI
+        int "GPIO number for TDI"
+        default 17
+    config DIRECTC_GPIO_TDO
+        int "GPIO number for TDO"
+        default 18
+    config DIRECTC_GPIO_TRST
+        int "GPIO number for TRSTB"
+        default 33
+    config DIRECTC_TCK_KHZ
+        int "TCK frequency limit in kHz"
+        range 50 5000
+        default 2000
+        help
+            Lower it for long wires. Bit-banged, so the real rate is lower.
+endmenu
