@@ -5,6 +5,8 @@
 extern "C" {
 #endif
 
+#include <stdbool.h>
+#include <stdint.h>
 #include <stdio.h>
 #include "DAP_gpio_config.h"
 #include "freertos/FreeRTOS.h"
@@ -30,6 +32,18 @@ BaseType_t cmsis_dap_tcp_start(const struct cmsis_dap_tcp_config *config,
 void cmsis_dap_tcp_task(void* arg);
 
 void cmsis_dap_print_status(FILE *out);
+
+// Lock-protected snapshot of one instance, for status displays.
+struct cmsis_dap_tcp_status {
+    bool client_connected;
+    char client_ip[48];
+    int port;
+    uint8_t debug_port;     // DAP_PORT_DISABLED / DAP_PORT_SWD / DAP_PORT_JTAG
+    uint32_t total_bytes;   // Requests + responses since boot; wraps around.
+};
+
+// Returns false if the instance is not running (yet).
+bool cmsis_dap_get_status(int instance, struct cmsis_dap_tcp_status *status);
 
 #ifdef __cplusplus
 }

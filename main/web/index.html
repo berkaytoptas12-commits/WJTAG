@@ -1,0 +1,153 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PolarFire programlayıcı</title>
+<style>
+:root { color-scheme: light dark; --bg:#f5f6f8; --card:#fff; --text:#16202c; --muted:#5a6675; --line:#d9dee5; --accent:#0a66c2; --ok:#137a3d; --bad:#b3261e }
+@media (prefers-color-scheme: dark) { :root { --bg:#0f1419; --card:#1a2129; --text:#e8ecf1; --muted:#9aa7b5; --line:#303a45; --accent:#5aa9f5; --ok:#4cc47c; --bad:#ff8a80 } }
+* { box-sizing: border-box }
+body { margin:0; background:var(--bg); color:var(--text); font:16px/1.5 system-ui, sans-serif }
+main { max-width:40rem; margin:0 auto; padding:1.5rem 1rem 3rem }
+h1 { font-size:1.4rem; margin:0 0 1rem }
+h2 { font-size:1rem; margin:0 0 .5rem }
+section { background:var(--card); border:1px solid var(--line); border-radius:.6rem; padding:1rem; margin-bottom:1rem }
+p { margin:.25rem 0 .75rem; color:var(--muted) }
+button { font:inherit; min-height:2.75rem; padding:0 1rem; margin:0 .4rem .4rem 0; border:1px solid var(--line); border-radius:.4rem; background:transparent; color:var(--text); cursor:pointer }
+button.main { background:var(--accent); border-color:var(--accent); color:var(--card); font-weight:600 }
+button.danger { color:var(--bad) }
+button:disabled { opacity:.45; cursor:default }
+:focus-visible { outline:3px solid var(--accent); outline-offset:2px }
+input[type=file] { font:inherit; color:inherit; max-width:100%; margin-bottom:.75rem; display:block }
+progress { width:100%; height:.75rem; accent-color:var(--accent) }
+#result { font-weight:600; min-height:1.5rem }
+.ok { color:var(--ok) } .bad { color:var(--bad) }
+pre { margin:0; max-height:22rem; overflow:auto; font:.8rem/1.45 ui-monospace, monospace; white-space:pre-wrap; overflow-wrap:anywhere }
+code { font-family:ui-monospace, monospace }
+</style>
+</head>
+<body>
+<main>
+<h1>PolarFire programlayıcı</h1>
+
+<section>
+<h2>1. Bağlantıyı dene</h2>
+<p>FPGA'nın kimliğini okur, hiçbir şey yazmaz. Dosya gerekmez.</p>
+<button data-action="identify">FPGA'yı bul</button>
+</section>
+
+<section>
+<h2>2. Dosyayı yükle</h2>
+<p id="image">Durum okunuyor…</p>
+<input type="file" id="file" accept=".dat" aria-label="Libero .dat dosyası">
+<button id="upload" class="main">Karta yükle</button>
+</section>
+
+<section>
+<h2>3. FPGA</h2>
+<p>Programlarken kartın ve FPGA'nın beslemesini kesme.</p>
+<button data-action="program" data-image class="main">Programla</button>
+<button data-action="verify" data-image>Doğrula</button>
+<button data-action="device_info" data-image>Ayrıntılı bilgi</button>
+<button data-action="erase" data-image class="danger">Sil</button>
+</section>
+
+<section>
+<h2>Durum</h2>
+<div id="result" role="status"></div>
+<progress id="bar" max="100" value="0" aria-label="İlerleme"></progress>
+<pre id="log" tabindex="0" aria-label="DirectC çıktısı"></pre>
+</section>
+</main>
+
+<script>
+const $ = id => document.getElementById(id);
+const names = {identify:'FPGA aranıyor', device_info:'Bilgi okunuyor', program:'Programlanıyor', verify:'Doğrulanıyor', erase:'Siliniyor'};
+let status = null, uploading = false, logLength = 0, message = null;
+
+function show(text, kind) { const r = $('result'); r.textContent = text; r.className = kind || ''; }
+
+function render() {
+  const s = status, busy = uploading || !s || s.state !== 'idle';
+  const valid = s && s.image.valid;
+  for (const b of document.querySelectorAll('button[data-action]'))
+    b.disabled = busy || (b.hasAttribute('data-image') && !valid);
+  $('upload').disabled = busy;
+  $('file').disabled = busy;
+  if (!s) return;
+  $('image').textContent = uploading || s.state === 'uploading' ? 'Dosya yükleniyor…'
+    : valid ? `Kartta hazır: ${(s.image.size / 1048576).toFixed(1)} MB, IDCODE ${s.image.idcode}`
+    : `Kartta dosya yok. Libero'da Export Bitstream ile DAT biçiminde oluştur (en fazla ${Math.floor(s.image.max / 1048576)} MB).`;
+  if (uploading) return;
+  $('bar').value = s.state === 'idle' && !s.result ? 0 : s.percent;
+  if (s.state === 'running') show(`${names[s.action]}… %${s.percent}`);
+  else if (s.state === 'uploading') show(`Dosya yükleniyor… %${s.percent}`);
+  else if (message) show(message.text, message.kind);
+  else if (s.result) {
+    const r = s.result, ok = r.error === 0;
+    let text = ok && s.action === 'identify' ? `FPGA bulundu: IDCODE ${r.idcode}` : r.text;
+    if (!ok) text += ` (kod ${r.error}${r.detail ? ', ' + r.detail : ''})`;
+    if (!ok && r.text === 'FPGA bulunamadı') text += `. Kabloları, FPGA beslemesini ve TRSTB hattını kontrol et; okunan değer ${r.idcode}.`;
+    show(text, ok ? 'ok' : 'bad');
+  }
+}
+
+// A request that hangs must not stop the page.
+const get = url => fetch(url, {signal: AbortSignal.timeout(5000)});
+
+async function refresh() {
+  try {
+    const s = await (await get('/api/status')).json();
+    const running = s.state === 'running' || (status && status.state === 'running');
+    status = s;
+    if (running || logLength === 0) {
+      const text = await (await get('/api/log?from=' + logLength)).text();
+      if (text) { $('log').append(text); logLength += new TextEncoder().encode(text).length; $('log').scrollTop = 1e9; }
+    }
+    render();
+  } catch (e) {
+    if (!uploading) show('Karta ulaşılamıyor. Wi-Fi bağlantısını kontrol et.', 'bad');
+  }
+}
+
+async function run(action) {
+  if (action === 'program' && !confirm('FPGA şimdi programlansın mı? İçindeki tasarım değişecek.')) return;
+  if (action === 'erase' && !confirm('FPGA içindeki tasarım silinsin mi?')) return;
+  message = null; logLength = 0; $('log').textContent = '';
+  try {
+    const r = await fetch('/api/run?action=' + action, {method:'POST', headers:{'X-JTAG':'1'}, signal: AbortSignal.timeout(8000)});
+    if (!r.ok) message = {text: await r.text(), kind:'bad'};
+  } catch (e) { message = {text:'Karta ulaşılamıyor.', kind:'bad'}; }
+  refresh();
+}
+
+function upload() {
+  const f = $('file').files[0];
+  if (!f) { message = {text:'Önce bir .dat dosyası seç.', kind:'bad'}; return render(); }
+  if (status && f.size > status.image.max) { message = {text:'Dosya karta sığmıyor.', kind:'bad'}; return render(); }
+  uploading = true; message = null; $('log').textContent = ''; $('bar').value = 0; show('Dosya yükleniyor…'); render();
+  const x = new XMLHttpRequest();
+  x.open('POST', '/api/image');
+  x.setRequestHeader('X-JTAG', '1');
+  x.upload.onprogress = e => {
+    const p = Math.floor(e.loaded * 100 / e.total);
+    $('bar').value = p;
+    show(p < 100 ? `Dosya yükleniyor… %${p}` : 'Dosya kontrol ediliyor…');
+  };
+  x.onloadend = () => {
+    uploading = false;
+    message = x.status === 200 ? {text:`${f.name} karta yüklendi.`, kind:'ok'}
+      : {text: x.responseText || 'Yükleme yarıda kaldı.', kind:'bad'};
+    refresh();
+  };
+  x.send(f);
+}
+
+for (const b of document.querySelectorAll('button[data-action]')) b.onclick = () => run(b.dataset.action);
+$('upload').onclick = upload;
+render();
+(async function loop() { await refresh(); setTimeout(loop, status && status.state === 'running' ? 500 : 2000); })();
+</script>
+</body>
+</html>

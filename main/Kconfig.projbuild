@@ -1107,6 +1107,15 @@ menu "CMSIS-DAP configuration"
                 Set a unique 8-63 byte password before flashing.
                 Empty passwords are intentionally rejected at startup.
 
+        config ESP_DAP_SOFTAP_GENERATE_PASSWORD
+            bool "Generate a random SoftAP password on first boot"
+            default n
+            help
+                If no valid SoftAP setup exists, create one with a random
+                password unique to this device and append part of the MAC
+                address to the SSID. The password is only useful with a
+                status display, which shows it.
+
         config ESP_DAP_SOFTAP_CHANNEL
             int "SoftAP WiFi channel"
             range 1 11
@@ -1116,6 +1125,55 @@ menu "CMSIS-DAP configuration"
             int "Maximum simultaneous SoftAP clients"
             range 1 4
             default 4
+
+        endif
+
+    endmenu
+
+    config ESP_FPGA_PROGRAMMER_ENABLED
+        bool "PolarFire FPGA programmer with web page"
+        default n
+        help
+            Stores a Libero .dat file in the "bitstream" flash partition and
+            programs the FPGA from there. Shares the JTAG pins with CMSIS-DAP
+            interface #1, one at a time.
+
+    menu "Status display (GC9A01 240x240)"
+
+        config ESP_STATUS_DISPLAY_ENABLED
+            bool "Show status on a round GC9A01 SPI display"
+            default n
+            depends on ESP_DAP_MANAGE_WIFI
+
+        if ESP_STATUS_DISPLAY_ENABLED
+
+        config ESP_STATUS_DISPLAY_GPIO_SCLK
+            int "GPIO number for SCLK"
+            default 10
+        config ESP_STATUS_DISPLAY_GPIO_MOSI
+            int "GPIO number for MOSI"
+            default 11
+        config ESP_STATUS_DISPLAY_GPIO_CS
+            int "GPIO number for CS"
+            default 9
+        config ESP_STATUS_DISPLAY_GPIO_DC
+            int "GPIO number for DC"
+            default 8
+        config ESP_STATUS_DISPLAY_GPIO_RST
+            int "GPIO number for RST"
+            default 12
+        config ESP_STATUS_DISPLAY_GPIO_BL
+            int "GPIO number for backlight (active high)"
+            default 40
+        config ESP_STATUS_DISPLAY_GPIO_BUTTON
+            int "GPIO number for the WiFi mode button (active low, -1: none)"
+            default 0
+            help
+                Hold and release to switch between Station and SoftAP mode.
+        config ESP_STATUS_DISPLAY_SPI_MHZ
+            int "SPI clock in MHz"
+            range 10 80
+            default 40
 
         endif
 

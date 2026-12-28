@@ -30,6 +30,10 @@
 #include "nvs_flash.h"
 #include "nvs.h"
 
+#include "bootloader_random.h"
+#include "esp_mac.h"
+#include "esp_random.h"
+
 #include "wifi.h"
 #include "reboot.h"
 
@@ -97,6 +101,7 @@
 static int wifi_retry_num;
 static EventGroupHandle_t wifi_event_group;
 static esp_netif_t *sta_netif;
+static esp_netif_t *softap_netif;
 static bool service_started;
 static volatile bool wifi_connected;
 
@@ -358,6 +363,81 @@ bool wifi_ap_is_configured(void)
     return wifi_ap_defaults_valid();
 }
 
+esp_err_t wifi_ensure_ap_config(void)
+{
+    if (wifi_ap_is_configured())
+        return ESP_OK;
+
+    // The password is read off a small screen: no look-alikes (0/o, 1/l/i),
+    // and no wide letters (m, w) that would not fit.
+    static const char alphabet[] = "abcdefghjknpqrstuvxyz23456789";
+    char password[11];
+    char ssid[AP_SSID_LEN];
+    uint8_t mac[6];
+
+    // WiFi is still off, so the RNG needs the internal entropy source.
+    bootloader_random_enable();
+    for (size_t i = 0; i < sizeof(password) - 1; i++) {
+        uint32_t r;
+        const uint32_t n = sizeof(alphabet) - 1;
+        do {
+            r = esp_random() & 0x1F;
+        } while (r >= n);       // Rejection sampling: no modulo bias.
+        password[i] = alphabet[r];
+    }
+    bootloader_random_disable();
+    password[sizeof(password) - 1] = '\0';
+
+    ESP_ERROR_CHECK(esp_read_mac(mac, ESP_MAC_WIFI_SOFTAP));
+    snprintf(ssid, sizeof(ssid), "%.27s-%02X%02X",
+            strlen(CONFIG_ESP_DAP_SOFTAP_SSID) ? CONFIG_ESP_DAP_SOFTAP_SSID :
+            "JTAG", mac[4], mac[5]);
+    printf("Generated new SoftAP credentials for '%s'.\n", ssid);
+    return wifi_save_ap_config(ssid, password, CONFIG_ESP_DAP_SOFTAP_CHANNEL);
+}
+
+bool wifi_sta_is_configured(void)
+{
+    nvs_handle_t handle;
+    if (nvs_open(NVS_NAMESPACE, NVS_READONLY, &handle) == ESP_OK) {
+        char ssid[MAX_SSID_LEN];
+        size_t len = sizeof(ssid);
+        esp_err_t err = nvs_get_str(handle, NVS_KEY_SSID, ssid, &len);
+        nvs_close(handle);
+        if (err == ESP_OK && ssid[0] != '\0')
+            return true;
+    }
+    return strlen(CONFIG_ESP_WIFI_SSID) > 0 &&
+           strcmp(CONFIG_ESP_WIFI_SSID, "myssid") != 0;
+}
+
+void wifi_get_ui_info(struct wifi_ui_info *info)
+{
+    memset(info, 0, sizeof(*info));
+    info->mode = operating_mode;
+
+    esp_netif_t *netif;
+    if (operating_mode == WIFI_OPERATING_MODE_AP) {
+        netif = softap_netif;
+        strlcpy(info->ssid, ap_ssid, sizeof(info->ssid));
+        strlcpy(info->ap_password, ap_password, sizeof(info->ap_password));
+        wifi_sta_list_t list;
+        if (netif != NULL && esp_wifi_ap_get_sta_list(&list) == ESP_OK)
+            info->ap_clients = list.num;
+    } else {
+        netif = sta_netif;
+        strlcpy(info->ssid, wifi_ssid, sizeof(info->ssid));
+        info->connected = wifi_connected;
+        if (wifi_connected)
+            esp_wifi_sta_get_rssi(&info->rssi);
+    }
+
+    info->started = netif != NULL;
+    esp_netif_ip_info_t ip_info;
+    if (netif != NULL && esp_netif_get_ip_info(netif, &ip_info) == ESP_OK)
+        info->ip = ip_info.ip.addr;
+}
+
 uint8_t wifi_get_ap_channel(void)
 {
     return ap_channel;
@@ -489,6 +569,7 @@ static int wifi_init_softap(void)
 
     esp_netif_ip_info_t ip_info;
     ESP_ERROR_CHECK(esp_netif_get_ip_info(ap_netif, &ip_info));
+    softap_netif = ap_netif;
     printf("SoftAP started: SSID='%s', channel=%u, IP=" IPSTR "\n",
            ap_ssid, (unsigned)ap_channel, IP2STR(&ip_info.ip));
     return 0;

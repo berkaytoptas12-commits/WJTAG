@@ -20,6 +20,7 @@
 #include "DAP_config.h"
 #include "DAP.h"
 #include "cmsis_dap_tcp.h"
+#include "jtag_bus.h"
 
 #ifdef CONFIG_ESP_DAP_TCP_DEBUG_PRINTING
 #define LOG_DEBUG(...) \
@@ -67,6 +68,13 @@
        _a > _b ? _a : _b; })
 #endif
 
+#ifndef MIN
+#define MIN(a, b)               \
+    ({ __typeof__(a) _a = (a);  \
+       __typeof__(b) _b = (b);  \
+       _a < _b ? _a : _b; })
+#endif
+
 // CMSIS-DAP requests are variable length. With CMSIS-DAP over USB, the
 // transfer sizes are preserved by the USB stack. However, TCP/IP is stream
 // oriented so we perform our own packetization to preserve the boundaries
@@ -100,6 +108,7 @@ struct cmsis_dap_tcp_state {
     char client_ip_str[MAX_INET_ADDRSTRLEN];
     int client_port;
     bool client_connected;
+    volatile uint32_t total_bytes;
 };
 
 static struct cmsis_dap_tcp_state *task_states[CMSIS_DAP_TCP_MAX_TASKS];
@@ -243,6 +252,7 @@ static int process_dap_request(struct cmsis_dap_tcp_state *state, int sock,
     int ret = DAP_ProcessCommand(request, state->response);
     int request_len __attribute__((unused)) = (ret>>16) & 0xFFFF;
     int response_len = ret & 0xFFFF;
+    state->total_bytes += len + response_len;
     LOG_DEBUG("processed command. Request len: %d, response len: %d.",
             request_len, response_len);
 
@@ -418,6 +428,30 @@ void cmsis_dap_print_status(FILE *out)
     }
 }
 
+bool cmsis_dap_get_status(int instance, struct cmsis_dap_tcp_status *status)
+{
+    bool found = false;
+
+    memset(status, 0, sizeof(*status));
+    portENTER_CRITICAL(&task_states_mux);
+    for (int i = 0; i < CMSIS_DAP_TCP_MAX_TASKS; i++) {
+        struct cmsis_dap_tcp_state *state = task_states[i];
+        if (state == NULL || state->config->instance != instance)
+            continue;
+        status->client_connected = state->client_connected;
+        memcpy(status->client_ip, state->client_ip_str,
+                MIN(sizeof(status->client_ip), sizeof(state->client_ip_str)));
+        status->client_ip[sizeof(status->client_ip) - 1] = '\0';
+        status->port = state->config->port;
+        status->debug_port = state->dap_data.debug_port;
+        status->total_bytes = state->total_bytes;
+        found = true;
+        break;
+    }
+    portEXIT_CRITICAL(&task_states_mux);
+    return found;
+}
+
 BaseType_t cmsis_dap_tcp_start(const struct cmsis_dap_tcp_config *config,
         const char *task_name, TaskHandle_t *handle)
 {
@@ -582,6 +616,15 @@ void cmsis_dap_tcp_task(void *arg)
                     continue;   // restart select() loop
                 }
 
+                // The PolarFire programmer drives the same pins.
+                if (!jtag_bus_acquire()) {
+                    fprintf(stderr, "cmsis_dap_tcp %d: dropping new "
+                            "connection. FPGA programming in progress.\n",
+                            task_state->config->instance);
+                    close(new_fd);
+                    continue;   // restart select() loop
+                }
+
                 state->client_port = 0;
                 state->client_ip_str[0] = '\0';
                 if(client_addr.ss_family == AF_INET) {
@@ -621,6 +664,7 @@ void cmsis_dap_tcp_task(void *arg)
                             task_state->config->instance);
                     close(client_fd);
                     client_fd = -1;
+                    jtag_bus_release();
                     state->client_connected = false;
                     state->client_ip_str[0] = '\0';
                     continue;   // restart select() loop
@@ -648,6 +692,7 @@ void cmsis_dap_tcp_task(void *arg)
                             task_state->config->instance);
                     close(client_fd);
                     client_fd = -1;
+                    jtag_bus_release();
                     state->client_connected = false;
                     state->client_ip_str[0] = '\0';
                     break;
@@ -659,7 +704,10 @@ void cmsis_dap_tcp_task(void *arg)
     fprintf(stdout, "cmsis_dap_tcp %d: shutting down.\n", task_state->config->instance);
     state->client_connected = false;
 
-    if (client_fd >= 0) close(client_fd);
+    if (client_fd >= 0) {
+        close(client_fd);
+        jtag_bus_release();
+    }
     close(listener_fd);
     release_resources(resources_slot);
     free(state);

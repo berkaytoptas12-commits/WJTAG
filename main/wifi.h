@@ -59,6 +59,26 @@ bool wifi_ap_is_configured(void);
 // True if the menuconfig SoftAP defaults alone form a valid WPA2 setup.
 bool wifi_ap_defaults_valid(void);
 
+// If neither NVS nor menuconfig holds a valid SoftAP setup, store one with a
+// random per-device password and a MAC-derived SSID suffix. Call after NVS
+// init and before wifi_init().
+esp_err_t wifi_ensure_ap_config(void);
+// True if Station credentials were saved or set in menuconfig.
+bool wifi_sta_is_configured(void);
+
+// Snapshot for status displays. Safe to call before wifi_init().
+struct wifi_ui_info {
+    wifi_operating_mode_t mode;
+    bool started;           // Interface exists.
+    bool connected;         // Station only.
+    char ssid[33];
+    char ap_password[64];   // SoftAP only.
+    uint32_t ip;            // Network byte order, 0 if none.
+    int rssi;               // Station only.
+    int ap_clients;         // SoftAP only.
+};
+void wifi_get_ui_info(struct wifi_ui_info *info);
+
 #ifdef __cplusplus
 }
 #endif

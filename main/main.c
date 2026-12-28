@@ -64,6 +64,15 @@
 #include "wifi.h"
 #endif
 
+#ifdef CONFIG_ESP_STATUS_DISPLAY_ENABLED
+#include "status_display.h"
+#endif
+
+#ifdef CONFIG_ESP_FPGA_PROGRAMMER_ENABLED
+#include "fpga_programmer.h"
+#include "web_ui.h"
+#endif
+
 #ifdef CONFIG_ESP_DAP_SOCKET_CONSOLE_ENABLED
 #include "socket_console.h"
 #endif
@@ -581,6 +590,27 @@ void app_main(void)
     commands_init_serial();
 #endif
 
+#ifdef CONFIG_ESP_DAP_SOFTAP_GENERATE_PASSWORD
+    ret = wifi_ensure_ap_config();
+    if (ret != ESP_OK)
+        fprintf(stderr, "Failed to store SoftAP credentials: %s\n",
+                esp_err_to_name(ret));
+#endif
+
+#ifdef CONFIG_ESP_FPGA_PROGRAMMER_ENABLED
+    ret = fpga_programmer_init();
+    if (ret != ESP_OK)
+        fprintf(stderr, "FPGA programmer failed: %s\n", esp_err_to_name(ret));
+#endif
+
+#ifdef CONFIG_ESP_STATUS_DISPLAY_ENABLED
+    // Before wifi_init(), which blocks until a Station connects.
+    // The programmer still works if the display does not.
+    ret = status_display_start();
+    if (ret != ESP_OK)
+        fprintf(stderr, "Status display failed: %s\n", esp_err_to_name(ret));
+#endif
+
 #ifdef CONFIG_ESP_DAP_MANAGE_WIFI
     /* Initialize WiFi and connect to AP. If unable to connect after retries,
      * then force a reboot in an attempt to recover.
@@ -595,6 +625,12 @@ void app_main(void)
         fprintf(stderr, "Restarting due to WiFi connection failures.\n");
         reboot();
     }
+#endif
+
+#ifdef CONFIG_ESP_FPGA_PROGRAMMER_ENABLED
+    ret = web_ui_start();
+    if (ret != ESP_OK)
+        fprintf(stderr, "Failed to start web UI: %s\n", esp_err_to_name(ret));
 #endif
 
     if(cmsis_dap_tcp_task_start() != pdPASS) {

@@ -1,0 +1,27 @@
+{
+  "version": 4,
+  "configurePresets": [
+    {
+      "name": "board_ws_s3_lcd_1_28",
+      "displayName": "Waveshare ESP32-S3-LCD-1.28",
+      "description": "Dokunmatiksiz surum (non-touch)",
+      "binaryDir": "build/ws_s3_lcd_1_28",
+      "cacheVariables": {
+        "IDF_TARGET": "esp32s3",
+        "SDKCONFIG": "build/ws_s3_lcd_1_28/sdkconfig",
+        "SDKCONFIG_DEFAULTS": "sdkconfig.defaults;sdkconfig.board_ws_s3_lcd_1_28"
+      }
+    },
+    {
+      "name": "board_ws_s3_touch_lcd_1_28",
+      "displayName": "Waveshare ESP32-S3-Touch-LCD-1.28",
+      "description": "Dokunmatik surum (touch)",
+      "binaryDir": "build/ws_s3_touch_lcd_1_28",
+      "cacheVariables": {
+        "IDF_TARGET": "esp32s3",
+        "SDKCONFIG": "build/ws_s3_touch_lcd_1_28/sdkconfig",
+        "SDKCONFIG_DEFAULTS": "sdkconfig.defaults;sdkconfig.board_ws_s3_touch_lcd_1_28"
+      }
+    }
+  ]
+}

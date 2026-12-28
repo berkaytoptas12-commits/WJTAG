@@ -5,3 +5,8 @@ dependencies:
   # Reentrant, multi-instance line editing for the TCP console.
   espressif/esp_linenoise:
     version: "^1.0.0"
+  # Round status display.
+  espressif/esp_lcd_gc9a01:
+    version: "^2.0.4"
+  lvgl/lvgl:
+    version: "^9.4.0"

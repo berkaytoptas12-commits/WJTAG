@@ -6,7 +6,8 @@ set(COMPONENT_SRCS
     "SWO.c"
     "SW_DP.c"
     "UART.c"
-    "cmsis_dap_tcp.c")
+    "cmsis_dap_tcp.c"
+    "jtag_bus.c")
 
 # Include the app entrypoint only for the standalone firmware project, so
 # other ESP-IDF projects can consume this directory as a component.
@@ -14,7 +15,12 @@ if(CMAKE_PROJECT_NAME STREQUAL "cmsis_dap_tcp_esp32")
     list(APPEND COMPONENT_SRCS "main.c")
 endif()
 
-set(PRIV_REQUIRES "spi_flash" "esp_driver_gpio" "esp_adc" "esp_app_format")
+set(PRIV_REQUIRES "spi_flash" "esp_driver_gpio" "esp_adc" "esp_app_format"
+    "bootloader_support" "esp_hw_support"
+    # Display and console: unconditional for the same reason as esp_wifi below.
+    "esp_lcd" "esp_driver_spi" "lvgl__lvgl" "espressif__esp_lcd_gc9a01"
+    "espressif__esp_linenoise"
+    "directc" "esp_http_server" "esp_partition")
 
 # esp_wifi unconditional: REQUIRES resolves before sdkconfig is available.
 set(REQUIRES
@@ -29,6 +35,21 @@ endif()
 
 if(CONFIG_ESP_DAP_MANAGE_WIFI)
     list(APPEND COMPONENT_SRCS "wifi.c")
+endif()
+
+set(EMBED_TXTFILES)
+if(CONFIG_ESP_FPGA_PROGRAMMER_ENABLED)
+    list(APPEND COMPONENT_SRCS "fpga_programmer.c" "web_ui.c")
+    list(APPEND EMBED_TXTFILES "web/index.html")
+endif()
+
+if(CONFIG_ESP_STATUS_DISPLAY_ENABLED)
+    list(APPEND COMPONENT_SRCS
+        "status_display.c"
+        "status_ui.c"
+        "fonts/font_tr_14.c"
+        "fonts/font_tr_18.c"
+        "fonts/font_tr_30.c")
 endif()
 
 if(CONFIG_ESP_ADC_STREAM_ENABLED)
@@ -68,5 +89,6 @@ endif()
 idf_component_register(SRCS ${COMPONENT_SRCS}
                        PRIV_REQUIRES ${PRIV_REQUIRES}
                        REQUIRES ${REQUIRES}
-                       INCLUDE_DIRS ".")
+                       INCLUDE_DIRS "."
+                       EMBED_TXTFILES ${EMBED_TXTFILES})
 
