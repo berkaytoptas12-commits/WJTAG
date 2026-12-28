@@ -8,7 +8,7 @@ permissions:
 
 jobs:
   test:
-    name: PolarFire programmer against the simulated FPGA
+    name: Tests with the simulated FPGA
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
@@ -17,6 +17,7 @@ jobs:
           git clone -q https://github.com/microchip-fpga/directc "$RUNNER_TEMP/directc"
           git -C "$RUNNER_TEMP/directc" checkout -q 4803af3
       - run: test/fpga/run_tests.sh "$RUNNER_TEMP/directc"
+      - run: test/player/run_tests.sh
 
   firmware:
     name: Firmware (${{ matrix.board }})

@@ -20,7 +20,7 @@ set(PRIV_REQUIRES "spi_flash" "esp_driver_gpio" "esp_adc" "esp_app_format"
     # Display and console: unconditional for the same reason as esp_wifi below.
     "esp_lcd" "esp_driver_spi" "lvgl__lvgl" "espressif__esp_lcd_gc9a01"
     "espressif__esp_linenoise"
-    "directc" "esp_http_server" "esp_partition")
+    "directc" "jtag" "player" "esp_http_server" "esp_partition")
 
 # esp_wifi unconditional: REQUIRES resolves before sdkconfig is available.
 set(REQUIRES
@@ -40,7 +40,7 @@ endif()
 set(EMBED_TXTFILES)
 if(CONFIG_ESP_FPGA_PROGRAMMER_ENABLED)
     list(APPEND COMPONENT_SRCS "fpga_programmer.c" "web_ui.c")
-    list(APPEND EMBED_TXTFILES "web/index.html")
+    list(APPEND EMBED_TXTFILES "web/index.html" "web/loader.js")
 endif()
 
 if(CONFIG_ESP_STATUS_DISPLAY_ENABLED)

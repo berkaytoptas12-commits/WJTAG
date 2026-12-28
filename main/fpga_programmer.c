@@ -2,24 +2,30 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+#include <stdatomic.h>
 #include <stdio.h>
 #include <string.h>
 
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
+#include "freertos/stream_buffer.h"
 #include "freertos/task.h"
 #include "esp_check.h"
 #include "esp_partition.h"
 #include "esp_timer.h"
 
+#include "directc.h"
 #include "fpga_programmer.h"
 #include "jtag_bus.h"
+#include "player.h"
 
 #define TASK_STACK      6144
 #define TASK_PRIORITY   4
 #define TASK_CORE       0       // WiFi runs on core 1.
 #define ERASE_CHUNK     0x10000 // Much faster than 4 KB sectors.
-#define LOG_SIZE        12288
+#define LOG_SIZE        16384
+#define STREAM_SIZE     49152
+#define STREAM_TIMEOUT_MS 30000 // Without data. The network may be gone.
 
 static const char *TAG = "fpga";
 static const esp_partition_t *partition;
@@ -32,6 +38,11 @@ static size_t log_len;
 
 static size_t upload_size, upload_pos, upload_erased;
 
+static StreamBufferHandle_t stream;     // Exists while FPGA_STREAM runs.
+static atomic_bool cancel;
+static uint32_t action_entry;
+static jtag_speed_t action_speed;
+
 void fpga_programmer_get_status(fpga_status_t *out)
 {
     if (lock == NULL) {
@@ -40,6 +51,8 @@ void fpga_programmer_get_status(fpga_status_t *out)
     }
     xSemaphoreTake(lock, portMAX_DELAY);
     *out = status;
+    if (stream != NULL)
+        out->stream_room = xStreamBufferSpacesAvailable(stream);
     xSemaphoreGive(lock);
 }
 
@@ -81,15 +94,20 @@ static void check_image(void)
 {
     size_t size = 0;
     uint32_t idcode = 0, mask;
-    const bool valid = image != NULL &&
-            directc_check_image(image, partition->size, &size);
-    if (valid)
+    fpga_file_t file = FPGA_FILE_NONE;
+
+    if (image != NULL && player_check(image, partition->size, &size)) {
+        file = ((const player_header_t *)image)->kind == PLAYER_STAPL ?
+                FPGA_FILE_STAPL : FPGA_FILE_SVF;
+    } else if (image != NULL && directc_check_image(image, partition->size, &size)) {
+        file = FPGA_FILE_DAT;
         directc_image_idcode(image, &idcode, &mask);
+    }
 
     xSemaphoreTake(lock, portMAX_DELAY);
-    status.image_valid = valid;
-    status.image_size = size;
-    status.image_idcode = idcode;
+    status.file = file;
+    status.file_size = size;
+    status.file_idcode = idcode;
     xSemaphoreGive(lock);
 }
 
@@ -104,11 +122,11 @@ esp_err_t fpga_programmer_init(void)
     SemaphoreHandle_t mutex = xSemaphoreCreateMutex();
     if (log_buf == NULL || mutex == NULL)
         return ESP_ERR_NO_MEM;
-    status.image_max = partition->size;
+    status.file_max = partition->size;
     lock = mutex;
     check_image();
     printf("Bitstream storage: %u KB, %s.\n", (unsigned)(partition->size / 1024),
-            status.image_valid ? "file present" : "no valid file");
+            status.file != FPGA_FILE_NONE ? "file present" : "no valid file");
     return ESP_OK;
 }
 
@@ -124,7 +142,7 @@ esp_err_t fpga_upload_begin(size_t size)
         return ESP_ERR_INVALID_STATE;
 
     xSemaphoreTake(lock, portMAX_DELAY);
-    status.image_valid = false;
+    status.file = FPGA_FILE_NONE;
     status.has_result = false;
     xSemaphoreGive(lock);
     unmap_image();
@@ -160,9 +178,9 @@ esp_err_t fpga_upload_end(void)
         check_image();
 
     xSemaphoreTake(lock, portMAX_DELAY);
-    if (status.image_size != upload_size)
-        status.image_valid = false;
-    const bool valid = status.image_valid;
+    if (status.file_size != upload_size)
+        status.file = FPGA_FILE_NONE;
+    const bool valid = status.file != FPGA_FILE_NONE;
     status.state = FPGA_IDLE;
     xSemaphoreGive(lock);
     return valid ? ESP_OK : ESP_ERR_INVALID_CRC;
@@ -186,22 +204,96 @@ static void on_progress(void *ctx, int percent)
     xSemaphoreGive(lock);
 }
 
-static void action_task(void *arg)
+static bool on_cancelled(void *ctx)
 {
-    static const directc_callbacks_t callbacks = {
+    return atomic_load(&cancel);
+}
+
+static bool on_read(void *ctx, void *buf, size_t len)
+{
+    size_t done = 0;
+    int64_t last = esp_timer_get_time();
+    while (done < len) {
+        const size_t n = xStreamBufferReceive(stream, (uint8_t *)buf + done,
+                len - done, pdMS_TO_TICKS(100));
+        if (n > 0)
+            last = esp_timer_get_time();
+        else if (atomic_load(&cancel) ||
+                esp_timer_get_time() - last > STREAM_TIMEOUT_MS * 1000LL)
+            return false;
+        done += n;
+    }
+    return true;
+}
+
+static fpga_result_t run_action(fpga_action_t action, uint32_t entry)
+{
+    static const directc_callbacks_t directc_callbacks = {
         .log = on_log,
         .progress = on_progress,
     };
-    const directc_action_t action = (directc_action_t)(intptr_t)arg;
-    const int64_t start = esp_timer_get_time();
-    const directc_result_t result = directc_run(action, image,
-            status.image_size, &callbacks);
-    const int64_t end = esp_timer_get_time();
+    static const player_callbacks_t player_callbacks = {
+        .log = on_log,
+        .progress = on_progress,
+        .read = on_read,
+        .cancelled = on_cancelled,
+    };
+    static const directc_action_t directc_actions[] = {
+        [FPGA_IDENTIFY] = DIRECTC_IDENTIFY,
+        [FPGA_DEVICE_INFO] = DIRECTC_DEVICE_INFO,
+        [FPGA_PROGRAM] = DIRECTC_PROGRAM,
+        [FPGA_VERIFY] = DIRECTC_VERIFY,
+        [FPGA_ERASE] = DIRECTC_ERASE,
+    };
 
-    printf("FPGA action %d: error %d, detail %u, IDCODE %08lX, %lld ms.\n",
-            action, result.error, result.detail, (unsigned long)result.idcode,
-            (end - start) / 1000);
+    if (action == FPGA_PLAY || action == FPGA_STREAM) {
+        const player_result_t r = action == FPGA_PLAY ?
+                player_run(image, entry, &player_callbacks) :
+                player_run_stream(&player_callbacks);
+        return (fpga_result_t){ .error = r.error, .detail = r.detail,
+                .text = player_error_text(&r) };
+    }
+    const directc_result_t r = directc_run(directc_actions[action], image,
+            status.file_size, &directc_callbacks);
+    return (fpga_result_t){ .error = r.error, .detail = r.detail,
+            .idcode = r.idcode, .text = directc_error_text(&r) };
+}
+
+static void action_task(void *arg)
+{
+    const fpga_action_t action = (fpga_action_t)(intptr_t)arg;
+    const jtag_speed_t wanted = action_speed;
+    jtag_speed_t speed = wanted;
+    char text[128];
+
+    jtag_open(&speed);
+    snprintf(text, sizeof(text), "JTAG: %s, en fazla %lu kHz%s\n",
+            speed.spi ? "SPI" : "GPIO", (unsigned long)speed.khz,
+            speed.spi != wanted.spi || speed.khz < wanted.khz ?
+            " (istenen hızda hata var, düşürüldü)" : "");
+    on_log(NULL, text);
     xSemaphoreTake(lock, portMAX_DELAY);
+    status.speed = speed;
+    xSemaphoreGive(lock);
+
+    const int64_t start = esp_timer_get_time();
+    const fpga_result_t result = run_action(action, action_entry);
+    const int64_t end = esp_timer_get_time();
+    jtag_close();
+
+    snprintf(text, sizeof(text), "\nSüre: %lld.%lld s\n",
+            (end - start) / 1000000, (end - start) / 100000 % 10);
+    on_log(NULL, text);
+    printf("FPGA action %d: error %d, detail %ld, IDCODE %08lX, %lld ms, "
+            "%s %lu kHz, stack left %u.\n", action, result.error,
+            (long)result.detail, (unsigned long)result.idcode,
+            (end - start) / 1000, speed.spi ? "SPI" : "GPIO",
+            (unsigned long)speed.khz,
+            (unsigned)uxTaskGetStackHighWaterMark(NULL));
+
+    xSemaphoreTake(lock, portMAX_DELAY);
+    StreamBufferHandle_t old = stream;
+    stream = NULL;
     status.result = result;
     status.result_time = end;
     status.has_result = true;
@@ -209,30 +301,56 @@ static void action_task(void *arg)
         status.percent = 100;
     status.state = FPGA_IDLE;
     xSemaphoreGive(lock);
+    if (old != NULL)
+        vStreamBufferDelete(old);
     jtag_bus_release();
     vTaskDelete(NULL);
 }
 
-esp_err_t fpga_start(directc_action_t action)
+static bool file_fits(fpga_action_t action)
+{
+    switch (action) {
+        case FPGA_IDENTIFY:
+        case FPGA_STREAM:
+            return true;
+        case FPGA_PLAY:
+            return image != NULL && (status.file == FPGA_FILE_STAPL ||
+                    status.file == FPGA_FILE_SVF);
+        default:
+            return image != NULL && status.file == FPGA_FILE_DAT;
+    }
+}
+
+esp_err_t fpga_start(fpga_action_t action, uint32_t entry, jtag_speed_t speed)
 {
     if (!enter_state(FPGA_RUNNING))
         return ESP_ERR_INVALID_STATE;
 
     esp_err_t err = ESP_OK;
-    if (action != DIRECTC_IDENTIFY && (!status.image_valid || image == NULL))
+    if (!file_fits(action)) {
         err = ESP_ERR_NOT_FOUND;
-    else if (!jtag_bus_acquire())
+    } else if (!jtag_bus_acquire()) {
         err = ESP_ERR_NOT_ALLOWED;
-    else {
+    } else {
+        StreamBufferHandle_t buffer = action == FPGA_STREAM ?
+                xStreamBufferCreate(STREAM_SIZE, 1) : NULL;
         xSemaphoreTake(lock, portMAX_DELAY);
         status.action = action;
         status.has_result = false;
         log_len = 0;
+        stream = buffer;
         xSemaphoreGive(lock);
+        atomic_store(&cancel, false);
+        action_entry = entry;
+        action_speed = speed;
         jtag_bus_set_critical(true);
-        if (xTaskCreatePinnedToCore(action_task, "fpga", TASK_STACK,
+        if ((action == FPGA_STREAM && buffer == NULL) ||
+            xTaskCreatePinnedToCore(action_task, "fpga", TASK_STACK,
                     (void *)(intptr_t)action, TASK_PRIORITY, NULL,
                     TASK_CORE) != pdPASS) {
+            stream = NULL;
+            if (buffer != NULL)
+                vStreamBufferDelete(buffer);
             jtag_bus_release();
             err = ESP_ERR_NO_MEM;
         }
@@ -243,6 +361,45 @@ esp_err_t fpga_start(directc_action_t action)
         xSemaphoreGive(lock);
     }
     return err;
+}
+
+esp_err_t fpga_stream_write(const void *data, size_t len)
+{
+    esp_err_t err = ESP_OK;
+    // The lock keeps the task from deleting the buffer meanwhile.
+    xSemaphoreTake(lock, portMAX_DELAY);
+    if (stream == NULL)
+        err = ESP_ERR_INVALID_STATE;
+    else if (xStreamBufferSpacesAvailable(stream) < len)
+        err = ESP_ERR_INVALID_SIZE;
+    else
+        xStreamBufferSend(stream, data, len, 0);
+    xSemaphoreGive(lock);
+    return err;
+}
+
+void fpga_cancel(void)
+{
+    atomic_store(&cancel, true);
+}
+
+size_t fpga_file_info(char *buf, size_t size)
+{
+    size_t len = 0;
+    if (lock == NULL)
+        return 0;
+    // An upload needs the lock before it unmaps the file.
+    xSemaphoreTake(lock, portMAX_DELAY);
+    if (status.state != FPGA_UPLOADING && image != NULL &&
+        (status.file == FPGA_FILE_STAPL || status.file == FPGA_FILE_SVF)) {
+        const player_header_t *h = (const player_header_t *)image;
+        if (h->info_len <= size) {
+            len = h->info_len;
+            memcpy(buf, image + h->info, len);
+        }
+    }
+    xSemaphoreGive(lock);
+    return len;
 }
 
 size_t fpga_log_read(size_t offset, char *buf, size_t size)

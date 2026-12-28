@@ -1,8 +1,9 @@
 # WJTAG: PolarFire için kablosuz JTAG programlayıcı
 
-Waveshare ESP32-S3-LCD-1.28 kartı, Libero'dan alınan `.dat` dosyasını tarayıcıdan alır ve
-PolarFire FPGA'yı (MPF300T) JTAG üzerinden kendi başına programlar. Durum yuvarlak ekranda görünür.
-Aynı kart, OpenOCD ile STM32 gibi hedefler için CMSIS-DAP programlayıcı olarak da çalışır.
+Waveshare ESP32-S3-LCD-1.28 kartı, programlama dosyasını tarayıcıdan alır ve PolarFire FPGA'yı
+(MPF300T) JTAG üzerinden programlar. Libero'nun **DAT**, **STAPL** (`.stp`) ve **SVF** dosyalarını açar.
+Durum yuvarlak ekranda görünür. Aynı kart, OpenOCD ile STM32 gibi hedefler için CMSIS-DAP
+programlayıcı olarak da çalışır.
 
 ![Ekran görüntüleri](docs/ekran.png)
 
@@ -57,22 +58,45 @@ ayarlarını siler ve yeni bir şifre üretilir. Dokunmatik sürümde (ESP32-S3-
 ## 3. FPGA'yı programlama
 
 1. Libero SoC'de tasarımı tamamla, *Design Flow > Handoff Design for Production > Export Bitstream*
-   ile **DAT** biçiminde dışa aktar.
+   ile dışa aktar. MPF300 için **DAT** seç (aşağıdaki tabloya bak).
 2. Bilgisayarı ekrandaki Wi-Fi ağına bağla ve tarayıcıda ekrandaki adresi aç: <http://192.168.4.1>
 3. **FPGA'yı bul**'a bas. Hiçbir şey yazmaz; kabloların doğru olduğunu gösterir. Bu adım başarılı
    olmadan devam etme.
-4. `.dat` dosyasını seç ve **Karta yükle**. Dosya kartta kalır, sonraki açılışta yeniden yüklemek gerekmez.
-5. **Programla**. MPF300 için birkaç dakika sürmesi beklenir (tahmin). Bu sırada beslemeyi kesme.
-   Wi-Fi kopsa bile işlem sürer: dosya karttadır.
+4. Dosyayı seç ve **Karta yükle**. Dosya kartta kalır, sonraki açılışta yeniden yüklemek gerekmez.
+5. **Programla** (STAPL'da **PROGRAM**). MPF300 için birkaç dakika sürmesi beklenir (tahmin). Bu
+   sırada beslemeyi kesme. Wi-Fi kopsa bile işlem sürer: dosya karttadır.
 
-Bilmen gerekenler:
+### Dosya türleri
+
+| Tür | Nasıl çalışır | MPF300 için |
+|---|---|---|
+| **DAT** | Microchip'in DirectC kodu kartta çalışır | **Önerilen.** Yaklaşık 9 MB, karta sığar |
+| **STAPL** (`.stp`) | Tarayıcı derler, kart çalıştırır. İşlemler (PROGRAM, VERIFY, DEVICE_INFO...) düğme olur | Metin olarak sığmaz, derlenince yaklaşık 9 MB olur ve sığar |
+| **SVF** | Tarayıcı derler | Sığmaz: çalışırken bilgisayardan gönderilir. Wi-Fi koparsa yarıda kalır |
+
+SVF hazır olmayı bekleyemez, yalnızca sabit süre bekler; hata olunca da nedenini söylemez. Bu yüzden
+PolarFire'da DAT veya STAPL kullan. SVF ve STAPL başka üreticilerin aygıtlarında da çalışır.
+
+### JTAG hızı ve SPI
+
+Sayfada varsayılan hız **GPIO, 2 MHz**'tir: bütün pinleri işlemci sürer. **SPI** seçeneklerinde veri
+baytlarını ESP32'nin SPI3 kontrolcüsü gönderir; TMS ve kalan bitler yine GPIO'dur (PolarFire
+programlarken saatlerin yaklaşık %80'i SPI'dan geçer).
+
+SPI seçilince kart önce aynı deneme verisini hem GPIO hem SPI ile zincirden geçirip karşılaştırır.
+Fark varsa hızı yarıya indirir, 1 MHz'te de olmazsa GPIO'ya döner. Kullanılan hız günlüğün ilk
+satırında yazar. SPI yolu gerçek donanımda henüz denenmedi: önce GPIO ile başarılı ol, sonra SPI'yı dene.
+Libero dosyalarına göre MPF300T'nin TCK sınırı 25 MHz'tir.
+
+### Bilmen gerekenler
 
 - **İlk denemelerde güvenlik ayarı (kilit, özel anahtar) içeren bitstream kullanma.** Bu ayarlar
   FPGA'yı kalıcı olarak kısıtlayabilir.
-- DirectC'deki `zeroize` işlemleri bilerek dışarıda bırakıldı: anahtarları, biri de cihazı kalıcı olarak yok eder.
+- `zeroize` işlemleri bilerek dışarıda bırakıldı (STAPL dosyalarındakiler de): anahtarları, biri de cihazı
+  kalıcı olarak yok eder. SVF içeriği denetlenemez: yalnızca güvendiğin SVF dosyasını çalıştır.
 - Yarıda kalan bir programlama FPGA'yı boş bırakır; yeniden programlamak yeterli olmalıdır.
 - Libero ve FlashPro Express bu kartı programlayıcı olarak görmez; SmartDebug da çalışmaz.
-- Dosya en fazla 14 MB olabilir. MPF300 dosyası yaklaşık 9,3 MB'tır; MPF500 sığmaz.
+- Kartta 14 MB yer var. MPF500'ün DAT dosyası sığmaz.
 
 ### Hata olursa
 
@@ -80,12 +104,10 @@ Bilmen gerekenler:
 |---|---|
 | FPGA bulunamadı, okunan `FFFFFFFF` | TDO bağlı değil, FPGA beslemesiz ya da TRST aşağı çekili |
 | FPGA bulunamadı, okunan `00000000` | TDO kısa devre ya da yanlış pine bağlı |
-| FPGA bulunamadı, başka bir değer | Kabloları kısalt, GND'yi güçlendir, TCK hızını düşür |
+| FPGA bulunamadı, başka bir değer | Kabloları kısalt, GND'yi güçlendir, hızı düşür |
 | Yanlış FPGA dosyası | Libero'da seçili cihaz farklı; ES (mühendislik örneği) ile üretim dosyaları da uyuşmaz |
-| Programlama başarısız | Günlükteki `ERROR_CODE` satırına bak; gürültüde TCK hızını düşür |
-
-TCK sınırı 2 MHz'tir. Değiştirmek için `sdkconfig.board_ws_s3_lcd_1_28` dosyasına
-`CONFIG_DIRECTC_TCK_KHZ=500` gibi bir satır ekleyip yeniden derle.
+| Programlama başarısız | Günlükteki `ERROR_CODE` satırına bak; gürültüde hızı düşür |
+| TDO beklenenden farklı (SVF) | Günlükte dosyanın satır numarası, beklenen ve okunan değer var |
 
 ## 4. OpenOCD (STM32 ve diğer hedefler)
 
@@ -167,12 +189,21 @@ idf.py build flash monitor
 
 ## Testler
 
-Donanım gerektirmez. FPGA testi, Microchip'in özgün programı ile bu portu aynı sanal FPGA'ya bağlar ve
-bütün JTAG bitlerini karşılaştırır:
+Donanım gerektirmez; hepsi sanal bir FPGA kullanır.
 
 ```bash
 git clone https://github.com/microchip-fpga/directc /tmp/directc && test/fpga/run_tests.sh /tmp/directc
 ```
+
+Microchip'in özgün programı ile bu portu karşılaştırır: GPIO ve SPI ile bütün JTAG bitleri aynı olmalı.
+
+```bash
+test/player/run_tests.sh
+```
+
+SVF/STAPL derleyicisini (`main/web/loader.js`) ve karttaki oynatıcıyı (`components/player`) sınar, bozuk
+programları da dener. MPF300T için Libero'dan alınmış bir `.stp` dosyası verilirse onu da çalıştırır. Dosya biçimi:
+[docs/program-format.md](docs/program-format.md).
 
 ## Kaynak ve lisans
 

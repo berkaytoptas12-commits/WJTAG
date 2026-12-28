@@ -1,7 +1,9 @@
 /*
  * SPDX-License-Identifier: Apache-2.0
  *
- * Keeps one Libero .dat file in flash and runs DirectC on it.
+ * Keeps one programming file in flash and runs it: a Libero .dat file with
+ * DirectC, or a program compiled from SVF or STAPL with the player. SVF
+ * programs that do not fit can be streamed.
  */
 #ifndef FPGA_PROGRAMMER_H
 #define FPGA_PROGRAMMER_H
@@ -10,7 +12,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include "esp_err.h"
-#include "directc.h"
+#include "jtag.h"
 
 typedef enum {
     FPGA_IDLE,
@@ -18,17 +20,44 @@ typedef enum {
     FPGA_RUNNING,
 } fpga_state_t;
 
+typedef enum {
+    FPGA_FILE_NONE,
+    FPGA_FILE_DAT,
+    FPGA_FILE_STAPL,
+    FPGA_FILE_SVF,
+} fpga_file_t;
+
+typedef enum {
+    FPGA_IDENTIFY,      // Needs no file.
+    FPGA_DEVICE_INFO,   // These four need a .dat file.
+    FPGA_PROGRAM,
+    FPGA_VERIFY,
+    FPGA_ERASE,
+    FPGA_PLAY,          // Needs an SVF or STAPL file.
+    FPGA_STREAM,
+    FPGA_ACTION_COUNT,
+} fpga_action_t;
+
+typedef struct {
+    int error;          // 0: success, else a DirectC or player code.
+    int32_t detail;
+    uint32_t idcode;    // 0 if unknown.
+    const char *text;   // In Turkish.
+} fpga_result_t;
+
 typedef struct {
     fpga_state_t state;
-    directc_action_t action;    // Running or last action.
+    fpga_action_t action;       // Running or last action.
     int percent;                // Upload or action.
-    bool image_valid;
-    size_t image_size;
-    size_t image_max;
-    uint32_t image_idcode;
+    fpga_file_t file;
+    size_t file_size;
+    size_t file_max;
+    uint32_t file_idcode;       // .dat only
+    jtag_speed_t speed;         // Really used by the last action.
     bool has_result;            // Of the last action since boot.
-    directc_result_t result;
+    fpga_result_t result;
     int64_t result_time;        // esp_timer time.
+    size_t stream_room;         // Bytes that fpga_stream_write() accepts now.
 } fpga_status_t;
 
 esp_err_t fpga_programmer_init(void);
@@ -36,16 +65,27 @@ void fpga_programmer_get_status(fpga_status_t *status);
 
 // Upload: begin, write in order, end. Only one at a time, and not while an
 // action runs (ESP_ERR_INVALID_STATE). end() returns ESP_ERR_INVALID_CRC if
-// the file is damaged or not for PolarFire; it must always follow begin().
+// the file is damaged or unknown; it must always follow begin().
 esp_err_t fpga_upload_begin(size_t size);
 esp_err_t fpga_upload_write(const void *data, size_t len);
 esp_err_t fpga_upload_end(void);
 
-// Starts a task. ESP_ERR_INVALID_STATE: busy; ESP_ERR_NOT_FOUND: no valid
-// image; ESP_ERR_NOT_ALLOWED: OpenOCD is connected.
-esp_err_t fpga_start(directc_action_t action);
+// JSON about the stored SVF/STAPL file, written by the web page.
+size_t fpga_file_info(char *buf, size_t size);
 
-// Copies the DirectC output from the given offset. Returns the bytes copied.
+// Starts a task. entry: number of the STAPL action. ESP_ERR_INVALID_STATE:
+// busy; ESP_ERR_NOT_FOUND: no suitable file; ESP_ERR_NOT_ALLOWED: OpenOCD is
+// connected. FPGA_STREAM then waits for data.
+esp_err_t fpga_start(fpga_action_t action, uint32_t entry, jtag_speed_t speed);
+
+// Never waits. ESP_ERR_INVALID_SIZE: no room, ESP_ERR_INVALID_STATE: the
+// action has ended.
+esp_err_t fpga_stream_write(const void *data, size_t len);
+
+// Stops FPGA_PLAY and FPGA_STREAM. DirectC actions cannot be stopped.
+void fpga_cancel(void);
+
+// Copies the output from the given offset. Returns the bytes copied.
 size_t fpga_log_read(size_t offset, char *buf, size_t size);
 
 #endif // FPGA_PROGRAMMER_H

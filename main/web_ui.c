@@ -2,10 +2,15 @@
  * SPDX-License-Identifier: Apache-2.0
  *
  *   GET  /              web page
+ *   GET  /loader.js     SVF/STAPL compiler, used by the page
  *   GET  /api/status    JSON
- *   GET  /api/log?from= DirectC output from this offset
- *   POST /api/image     .dat file as raw body
- *   POST /api/run?action=identify|device_info|program|verify|erase
+ *   GET  /api/info      JSON about the stored SVF/STAPL file
+ *   GET  /api/log?from= output from this offset
+ *   POST /api/image     file as raw body: .dat, or compiled by loader.js
+ *   POST /api/run?action=identify|device_info|program|verify|erase|play|stream
+ *                 &entry=<STAPL action> &spi=0|1 &khz=<TCK limit>
+ *   POST /api/stream    a piece of a streamed SVF program, if there is room
+ *   POST /api/cancel
  *
  * There is no login: whoever is on the network may program the FPGA, as with
  * the CMSIS-DAP port. Other web sites must not, see is_own_request().
@@ -24,18 +29,25 @@
 
 #define UPLOAD_BUF_SIZE     4096
 #define UPLOAD_TIMEOUTS     6       // Of 5 seconds each.
+#define INFO_SIZE           8192
+#define STREAM_PIECE_MAX    16384
 
 extern const char index_html_start[] asm("_binary_index_html_start");
 extern const char index_html_end[] asm("_binary_index_html_end");
+extern const char loader_js_start[] asm("_binary_loader_js_start");
+extern const char loader_js_end[] asm("_binary_loader_js_end");
 
 static const char *const action_names[] = {
-    [DIRECTC_IDENTIFY] = "identify",
-    [DIRECTC_DEVICE_INFO] = "device_info",
-    [DIRECTC_PROGRAM] = "program",
-    [DIRECTC_VERIFY] = "verify",
-    [DIRECTC_ERASE] = "erase",
+    [FPGA_IDENTIFY] = "identify",
+    [FPGA_DEVICE_INFO] = "device_info",
+    [FPGA_PROGRAM] = "program",
+    [FPGA_VERIFY] = "verify",
+    [FPGA_ERASE] = "erase",
+    [FPGA_PLAY] = "play",
+    [FPGA_STREAM] = "stream",
 };
-#define ACTION_COUNT (sizeof(action_names) / sizeof(action_names[0]))
+_Static_assert(sizeof(action_names) / sizeof(action_names[0]) == FPGA_ACTION_COUNT,
+        "action_names");
 
 static esp_err_t send_text(httpd_req_t *req, const char *code, const char *text)
 {
@@ -55,14 +67,18 @@ static bool is_own_request(httpd_req_t *req)
            (isdigit((unsigned char)host[0]) || host[0] == '[');
 }
 
-static esp_err_t index_handler(httpd_req_t *req)
+static esp_err_t page_handler(httpd_req_t *req)
 {
-    httpd_resp_set_type(req, "text/html; charset=utf-8");
+    const bool script = req->user_ctx != NULL;
+    const char *start = script ? loader_js_start : index_html_start;
+    const char *end = script ? loader_js_end : index_html_end;
+
+    httpd_resp_set_type(req, script ? "text/javascript; charset=utf-8" :
+            "text/html; charset=utf-8");
     httpd_resp_set_hdr(req, "Cache-Control", "no-store");
     httpd_resp_set_hdr(req, "X-Frame-Options", "DENY");
     // Without the terminating NUL that EMBED_TXTFILES adds.
-    return httpd_resp_send(req, index_html_start,
-            index_html_end - index_html_start - 1);
+    return httpd_resp_send(req, start, end - start - 1);
 }
 
 static esp_err_t status_handler(httpd_req_t *req)
@@ -72,27 +88,47 @@ static esp_err_t status_handler(httpd_req_t *req)
         [FPGA_UPLOADING] = "uploading",
         [FPGA_RUNNING] = "running",
     };
+    static const char *const files[] = {
+        [FPGA_FILE_NONE] = "none",
+        [FPGA_FILE_DAT] = "dat",
+        [FPGA_FILE_STAPL] = "stapl",
+        [FPGA_FILE_SVF] = "svf",
+    };
     fpga_status_t s;
-    char json[512];
+    char json[640];
 
     fpga_programmer_get_status(&s);
     int len = snprintf(json, sizeof(json),
-            "{\"state\":\"%s\",\"action\":\"%s\",\"percent\":%d,"
-            "\"image\":{\"valid\":%s,\"size\":%u,\"max\":%u,\"idcode\":\"%08" PRIX32 "\"},"
-            "\"result\":", states[s.state], action_names[s.action], s.percent,
-            s.image_valid ? "true" : "false", (unsigned)s.image_size,
-            (unsigned)s.image_max, s.image_idcode);
+            "{\"state\":\"%s\",\"action\":\"%s\",\"percent\":%d,\"room\":%u,"
+            "\"file\":{\"kind\":\"%s\",\"size\":%u,\"max\":%u,\"idcode\":\"%08" PRIX32 "\"},"
+            "\"speed\":{\"spi\":%s,\"khz\":%" PRIu32 "},\"result\":",
+            states[s.state], action_names[s.action], s.percent,
+            (unsigned)s.stream_room, files[s.file], (unsigned)s.file_size,
+            (unsigned)s.file_max, s.file_idcode, s.speed.spi ? "true" : "false",
+            s.speed.khz);
     if (s.has_result)
         snprintf(json + len, sizeof(json) - len,
-                "{\"error\":%d,\"detail\":%u,\"idcode\":\"%08" PRIX32 "\",\"text\":\"%s\"}}",
-                s.result.error, s.result.detail, s.result.idcode,
-                directc_error_text(&s.result));
+                "{\"error\":%d,\"detail\":%" PRId32 ",\"idcode\":\"%08" PRIX32 "\",\"text\":\"%s\"}}",
+                s.result.error, s.result.detail, s.result.idcode, s.result.text);
     else
         snprintf(json + len, sizeof(json) - len, "null}");
 
     httpd_resp_set_type(req, "application/json");
     httpd_resp_set_hdr(req, "Cache-Control", "no-store");
     return httpd_resp_sendstr(req, json);
+}
+
+static esp_err_t info_handler(httpd_req_t *req)
+{
+    char *buf = malloc(INFO_SIZE);
+    const size_t len = buf != NULL ? fpga_file_info(buf, INFO_SIZE) : 0;
+
+    httpd_resp_set_type(req, "application/json");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+    const esp_err_t err = len > 0 ? httpd_resp_send(req, buf, len) :
+            httpd_resp_sendstr(req, "null");
+    free(buf);
+    return err;
 }
 
 static esp_err_t log_handler(httpd_req_t *req)
@@ -161,49 +197,118 @@ static esp_err_t image_handler(httpd_req_t *req)
     }
     if (check != ESP_OK)
         return send_text(req, "422 Unprocessable Content",
-                "Bu geçerli bir PolarFire .dat dosyası değil");
+                "Dosya bozuk veya tanınmıyor");
     return send_text(req, "200 OK", "Dosya hazır");
+}
+
+static uint32_t query_number(const char *query, const char *key, uint32_t otherwise)
+{
+    char value[12];
+    if (httpd_query_key_value(query, key, value, sizeof(value)) != ESP_OK)
+        return otherwise;
+    return strtoul(value, NULL, 10);
 }
 
 static esp_err_t run_handler(httpd_req_t *req)
 {
-    char query[48], value[16];
+    char query[80], value[16];
 
     if (!is_own_request(req))
         return send_text(req, "403 Forbidden", "İzin yok");
-    if (httpd_req_get_url_query_str(req, query, sizeof(query)) == ESP_OK &&
-        httpd_query_key_value(query, "action", value, sizeof(value)) == ESP_OK) {
-        for (size_t i = 0; i < ACTION_COUNT; i++) {
-            if (strcmp(value, action_names[i]) != 0)
-                continue;
-            switch (fpga_start((directc_action_t)i)) {
-                case ESP_OK:
-                    return send_text(req, "202 Accepted", "Başladı");
-                case ESP_ERR_NOT_FOUND:
-                    return send_text(req, "409 Conflict", "Önce bir .dat dosyası yükle");
-                case ESP_ERR_NOT_ALLOWED:
-                    return send_text(req, "409 Conflict", "OpenOCD bağlı: önce onu kapat");
-                case ESP_ERR_INVALID_STATE:
-                    return send_text(req, "409 Conflict", "Başka bir işlem sürüyor");
-                default:
-                    return send_text(req, "500 Internal Server Error", "Başlatılamadı");
-            }
+    if (httpd_req_get_url_query_str(req, query, sizeof(query)) != ESP_OK ||
+        httpd_query_key_value(query, "action", value, sizeof(value)) != ESP_OK)
+        return send_text(req, "400 Bad Request", "Bilinmeyen işlem");
+
+    jtag_speed_t speed = { .spi = query_number(query, "spi", 0) == 1 };
+    speed.khz = query_number(query, "khz", 2000);
+    if (speed.khz < 50 || speed.khz > (speed.spi ? 20000 : 5000))
+        return send_text(req, "400 Bad Request", "Geçersiz hız");
+
+    for (int i = 0; i < FPGA_ACTION_COUNT; i++) {
+        if (strcmp(value, action_names[i]) != 0)
+            continue;
+        switch (fpga_start(i, query_number(query, "entry", 0), speed)) {
+            case ESP_OK:
+                return send_text(req, "202 Accepted", "Başladı");
+            case ESP_ERR_NOT_FOUND:
+                return send_text(req, "409 Conflict", "Önce uygun bir dosya yükle");
+            case ESP_ERR_NOT_ALLOWED:
+                return send_text(req, "409 Conflict", "OpenOCD bağlı: önce onu kapat");
+            case ESP_ERR_INVALID_STATE:
+                return send_text(req, "409 Conflict", "Başka bir işlem sürüyor");
+            default:
+                return send_text(req, "500 Internal Server Error", "Başlatılamadı");
         }
     }
     return send_text(req, "400 Bad Request", "Bilinmeyen işlem");
 }
 
+// Does not wait for the FPGA, so that status and cancel keep working. The
+// page only sends what fits, see "room" in /api/status and in the answer.
+static esp_err_t stream_handler(httpd_req_t *req)
+{
+    if (!is_own_request(req))
+        return send_text(req, "403 Forbidden", "İzin yok");
+    if (req->content_len == 0 || req->content_len > STREAM_PIECE_MAX) {
+        send_text(req, "413 Content Too Large", "Parça boyutu hatalı");
+        return ESP_FAIL;
+    }
+    char *buf = malloc(req->content_len);
+    if (buf == NULL) {
+        send_text(req, "500 Internal Server Error", "Bellek yetersiz");
+        return ESP_FAIL;
+    }
+    // A piece is all or nothing: a part of it would leave the program broken.
+    size_t len = 0;
+    int timeouts = 0;
+    while (len < req->content_len) {
+        const int n = httpd_req_recv(req, buf + len, req->content_len - len);
+        if (n == HTTPD_SOCK_ERR_TIMEOUT && ++timeouts < UPLOAD_TIMEOUTS)
+            continue;
+        if (n <= 0) {
+            free(buf);
+            return ESP_FAIL;
+        }
+        len += n;
+    }
+    const esp_err_t err = fpga_stream_write(buf, len);
+    free(buf);
+    if (err == ESP_ERR_INVALID_SIZE)
+        return send_text(req, "503 Service Unavailable", "Yer yok");
+    if (err != ESP_OK)
+        return send_text(req, "409 Conflict", "İşlem durdu");
+    fpga_status_t s;
+    char room[12];
+    fpga_programmer_get_status(&s);
+    snprintf(room, sizeof(room), "%u", (unsigned)s.stream_room);
+    return send_text(req, "200 OK", room);
+}
+
+static esp_err_t cancel_handler(httpd_req_t *req)
+{
+    if (!is_own_request(req))
+        return send_text(req, "403 Forbidden", "İzin yok");
+    fpga_cancel();
+    return send_text(req, "202 Accepted", "Durduruluyor");
+}
+
 esp_err_t web_ui_start(void)
 {
     static const httpd_uri_t uris[] = {
-        { .uri = "/", .method = HTTP_GET, .handler = index_handler },
+        { .uri = "/", .method = HTTP_GET, .handler = page_handler },
+        { .uri = "/loader.js", .method = HTTP_GET, .handler = page_handler,
+          .user_ctx = (void *)1 },
         { .uri = "/api/status", .method = HTTP_GET, .handler = status_handler },
+        { .uri = "/api/info", .method = HTTP_GET, .handler = info_handler },
         { .uri = "/api/log", .method = HTTP_GET, .handler = log_handler },
         { .uri = "/api/image", .method = HTTP_POST, .handler = image_handler },
         { .uri = "/api/run", .method = HTTP_POST, .handler = run_handler },
+        { .uri = "/api/stream", .method = HTTP_POST, .handler = stream_handler },
+        { .uri = "/api/cancel", .method = HTTP_POST, .handler = cancel_handler },
     };
     httpd_config_t config = HTTPD_DEFAULT_CONFIG();
     config.stack_size = 6144;
+    config.max_uri_handlers = sizeof(uris) / sizeof(uris[0]);
     config.lru_purge_enable = true;
     config.max_open_sockets = 4;    // Leaves sockets for the TCP servers.
 

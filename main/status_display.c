@@ -75,18 +75,22 @@ static uint32_t tick_cb(void)
 static void collect_fpga_state(status_ui_state_t *ui)
 {
     static const char *const busy_titles[] = {
-        [DIRECTC_IDENTIFY] = "Aranıyor",
-        [DIRECTC_DEVICE_INFO] = "Okunuyor",
-        [DIRECTC_PROGRAM] = "Programlanıyor",
-        [DIRECTC_VERIFY] = "Doğrulanıyor",
-        [DIRECTC_ERASE] = "Siliniyor",
+        [FPGA_IDENTIFY] = "Aranıyor",
+        [FPGA_DEVICE_INFO] = "Okunuyor",
+        [FPGA_PROGRAM] = "Programlanıyor",
+        [FPGA_VERIFY] = "Doğrulanıyor",
+        [FPGA_ERASE] = "Siliniyor",
+        [FPGA_PLAY] = "Çalışıyor",
+        [FPGA_STREAM] = "Çalışıyor",
     };
     static const char *const done_titles[] = {
-        [DIRECTC_IDENTIFY] = "FPGA bulundu",
-        [DIRECTC_DEVICE_INFO] = "Bilgi okundu",
-        [DIRECTC_PROGRAM] = "Programlandı",
-        [DIRECTC_VERIFY] = "Doğrulandı",
-        [DIRECTC_ERASE] = "Silindi",
+        [FPGA_IDENTIFY] = "FPGA bulundu",
+        [FPGA_DEVICE_INFO] = "Bilgi okundu",
+        [FPGA_PROGRAM] = "Programlandı",
+        [FPGA_VERIFY] = "Doğrulandı",
+        [FPGA_ERASE] = "Silindi",
+        [FPGA_PLAY] = "Tamamlandı",
+        [FPGA_STREAM] = "Tamamlandı",
     };
     static char code[32];
     fpga_status_t fpga;
@@ -99,20 +103,23 @@ static void collect_fpga_state(status_ui_state_t *ui)
     } else if (fpga.state == FPGA_RUNNING) {
         ui->fpga = STATUS_UI_FPGA_BUSY;
         ui->fpga_title = busy_titles[fpga.action];
-        ui->fpga_writing = fpga.action == DIRECTC_PROGRAM ||
-                fpga.action == DIRECTC_ERASE;
+        ui->fpga_writing = fpga.action != FPGA_IDENTIFY &&
+                fpga.action != FPGA_DEVICE_INFO && fpga.action != FPGA_VERIFY;
     } else if (fpga.has_result && esp_timer_get_time() - fpga.result_time <
             FPGA_RESULT_MS * 1000LL) {
         if (fpga.result.error == 0) {
             ui->fpga = STATUS_UI_FPGA_OK;
             ui->fpga_title = done_titles[fpga.action];
-            snprintf(code, sizeof(code), "ID %08lX",
-                    (unsigned long)fpga.result.idcode);
+            if (fpga.result.idcode != 0)
+                snprintf(code, sizeof(code), "ID %08lX",
+                        (unsigned long)fpga.result.idcode);
+            else
+                code[0] = '\0';
         } else {
             ui->fpga = STATUS_UI_FPGA_FAILED;
-            ui->fpga_title = directc_error_text(&fpga.result);
-            snprintf(code, sizeof(code), "kod %d / %u", fpga.result.error,
-                    fpga.result.detail);
+            ui->fpga_title = fpga.result.text;
+            snprintf(code, sizeof(code), "kod %d / %ld", fpga.result.error,
+                    (long)fpga.result.detail);
         }
         ui->fpga_text = code;
     }
