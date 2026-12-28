@@ -8,7 +8,7 @@
 #include <stdio.h>
 #include <string.h>
 
-#include <dp_pins.h> /* Angle brackets: the tests replace this header. */
+#include "jtag.h"
 
 #include "dpuser.h"
 #include "dpalg.h"
@@ -33,47 +33,60 @@ static const directc_callbacks_t *cb;
 
 /* --- JTAG ---------------------------------------------------------------- */
 
+/* CHAIN_SUPPORT leaves the four shift functions of dpjtag.c to dpchain.c. We
+ * leave that file out and provide them here: same bits, but whole shifts at a
+ * time, so that the JTAG layer can use the SPI controller. */
+
 void dp_jtag_init(struct gpio_handle *jtag_gpio)
 {
-	pin_tck(1);
-	pin_trst(1);
-}
-
-/* TCK idles high. The device samples TMS/TDI on the rising edge and changes
- * TDO on the falling edge; TDO is read at the end of the low phase. */
-static inline bool clock_bit(void)
-{
-	pin_tck(0);
-	half_period();
-	const bool tdo = pin_tdo();
-	pin_tck(1);
-	half_period();
-	return tdo;
+	/* jtag_open() has set TCK and TRSTB high. */
 }
 
 void dp_jtag_tms(struct gpio_handle *jtag_gpio, unsigned char tms)
 {
-	pin_tms(tms);
-	clock_bit();
+	jtag_raw_tms(tms);
 }
 
-void dp_jtag_tms_tdi(struct gpio_handle *jtag_gpio, unsigned char tms, unsigned char tdi)
+static void shift(const unsigned char *tdi, unsigned long first_bit, unsigned char *tdo,
+		  unsigned int bits, bool terminate)
 {
-	pin_tdi(tdi);
-	pin_tms(tms);
-	clock_bit();
+	jtag_raw_shift(tdi, first_bit, tdo, bits, terminate);
+	if (terminate && current_jtag_state == JTAG_SHIFT_IR)
+		current_jtag_state = JTAG_EXIT1_IR;
+	else if (terminate && current_jtag_state == JTAG_SHIFT_DR)
+		current_jtag_state = JTAG_EXIT1_DR;
 }
 
-unsigned char dp_jtag_tms_tdi_tdo(struct gpio_handle *jtag_gpio, unsigned char tms, unsigned char tdi)
+void dp_shift_in(struct gpio_handle *jtag_gpio, unsigned long start_bit, unsigned int num_bits,
+		 unsigned char tdi_data[], unsigned char terminate)
 {
-	pin_tdi(tdi);
-	pin_tms(tms);
-	return clock_bit() ? 0x80u : 0u;
+	shift(tdi_data, start_bit, NULL, num_bits, terminate);
+}
+
+void dp_shift_in_out(struct gpio_handle *jtag_gpio, unsigned int num_bits, unsigned char tdi_data[],
+		     unsigned char tdo_data[])
+{
+	shift(tdi_data, 0, tdo_data, num_bits, true);
+}
+
+/* The image is memory mapped, so a block is always available as a whole. */
+void dp_get_and_shift_in(struct gpio_handle *jtag_gpio, unsigned char Variable_ID,
+			 unsigned int total_bits_to_shift, unsigned long start_bit_index)
+{
+	const unsigned char *data = dp_get_data(Variable_ID, start_bit_index);
+	shift(data, start_bit_index & 7u, NULL, total_bits_to_shift, true);
+}
+
+void dp_get_and_shift_in_out(struct gpio_handle *jtag_gpio, unsigned char Variable_ID,
+			     unsigned char total_bits_to_shift, unsigned long start_bit_index,
+			     unsigned char *tdo_data)
+{
+	shift(dp_get_data(Variable_ID, start_bit_index), 0, tdo_data, total_bits_to_shift, true);
 }
 
 void dp_delay(unsigned long microseconds)
 {
-	pins_delay_us(microseconds);
+	jtag_delay_us(microseconds);
 }
 
 /* --- Log and progress ---------------------------------------------------- */
@@ -244,10 +257,8 @@ directc_result_t directc_run(directc_action_t action, const uint8_t *image, size
 	cb = callbacks;
 	reset_vendor_state();
 	if (action == DIRECTC_IDENTIFY) {
-		pins_start();
 		goto_jtag_state(&handle, JTAG_TEST_LOGIC_RESET, 0u);
 		dp_read_idcode(&handle);
-		pins_stop();
 		result.idcode = device_ID;
 		result.error = (device_ID & 0xfffu) == MICROSEMI_ID ? DPE_SUCCESS : DPE_IDCODE_ERROR;
 		cb = NULL;
@@ -257,9 +268,7 @@ directc_result_t directc_run(directc_action_t action, const uint8_t *image, size
 	image_size = size;
 	Action_code = codes[action];
 
-	pins_start();
 	result.error = dp_top(&handle);
-	pins_stop();
 
 	/* dp_top() reports success if the device family is not handled. */
 	if (result.error == DPE_SUCCESS && Action_done == FALSE)

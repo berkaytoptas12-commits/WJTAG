@@ -14,6 +14,10 @@ static const uint8_t next_state[16][2] = {
 	[UP_IR] = {RTI, SEL_DR},
 };
 
+bool sim_spi_owns_pins;
+uint32_t sim_spi_khz, sim_spi_max_khz = 40000, sim_total_us;
+uint64_t sim_spi_bits;
+
 static sim_config_t cfg;
 static sim_stats_t st;
 static int pin[4] = {1, 1, 1, 1}; /* TCK TMS TDI TRST */
@@ -36,6 +40,8 @@ void sim_reset(const sim_config_t *config)
 	cfg = *config;
 	memset(&st, 0, sizeof(st));
 	st.trace = st.data_hash = SIM_HASH_INIT;
+	memset(dr, 0, sizeof(dr));
+	dr_len = 0;
 	pin[0] = pin[1] = pin[2] = pin[3] = 1;
 	state = SH_DR; /* Unknown state after power-up: the driver must reset it. */
 	ir = 0xff;
@@ -115,7 +121,9 @@ static void execute(void)
 static void rising_edge(void)
 {
 	const int tms = pin[1], tdi = pin[2];
-	const uint8_t sample = tms | tdi << 1 | sim_tdo() << 2;
+	/* TDI only matters while shifting. */
+	const bool shifting = state == SH_DR || state == SH_IR;
+	const uint8_t sample = tms | (shifting ? tdi : 0) << 1 | sim_tdo() << 2 | state << 3;
 	st.clocks++;
 	st.trace = sim_hash(st.trace, &sample, 1);
 	if (state == SH_IR) {

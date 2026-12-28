@@ -1,0 +1,17 @@
+menu "JTAG master (GPIO and SPI)"
+    config JTAG_GPIO_TCK
+        int "GPIO number for TCK"
+        default 15
+    config JTAG_GPIO_TMS
+        int "GPIO number for TMS"
+        default 16
+    config JTAG_GPIO_TDI
+        int "GPIO number for TDI"
+        default 17
+    config JTAG_GPIO_TDO
+        int "GPIO number for TDO"
+        default 18
+    config JTAG_GPIO_TRST
+        int "GPIO number for TRST"
+        default 33
+endmenu

@@ -8,8 +8,10 @@
 #ifndef INC_DPUSER_H
 #define INC_DPUSER_H
 
-/* Compiler switches of the vendor code. SPI flash, paging and chain support
- * stay off: the image is memory mapped and the FPGA is alone on the bus. */
+/* Compiler switches of the vendor code. SPI flash and paging stay off: the
+ * image is memory mapped. CHAIN_SUPPORT is only set to replace the shift
+ * functions, see dpuser.c: the FPGA must be alone in the chain. */
+#define CHAIN_SUPPORT
 #define ENABLE_EMBEDDED_SUPPORT
 #define ENABLE_DISPLAY
 #define ENABLE_GPIO_SUPPORT
@@ -35,8 +37,6 @@ void dp_delay(unsigned long microseconds);
 
 void dp_jtag_init(struct gpio_handle *jtag_gpio);
 void dp_jtag_tms(struct gpio_handle *jtag_gpio, unsigned char tms);
-void dp_jtag_tms_tdi(struct gpio_handle *jtag_gpio, unsigned char tms, unsigned char tdi);
-unsigned char dp_jtag_tms_tdi_tdo(struct gpio_handle *jtag_gpio, unsigned char tms, unsigned char tdi);
 
 #define HEX 0u
 #define DEC 1u

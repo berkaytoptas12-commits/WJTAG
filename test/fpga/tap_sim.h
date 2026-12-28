@@ -15,7 +15,7 @@ typedef struct {
 
 typedef struct {
 	uint64_t clocks;
-	uint64_t trace;          /* Hash of TMS, TDI and TDO at every rising edge. */
+	uint64_t trace;          /* Hash of TMS, TDI, TDO and state at every clock. */
 	uint32_t frames;         /* Accepted 128-bit data frames. */
 	uint64_t data_hash;      /* Hash of these frames. */
 	int mode;                /* Last FRAME_INIT mode: 1 program, 2 verify. */

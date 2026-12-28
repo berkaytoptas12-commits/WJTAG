@@ -42,7 +42,7 @@ bool directc_check_image(const uint8_t *image, size_t available, size_t *size);
 void directc_image_idcode(const uint8_t *image, uint32_t *idcode, uint32_t *mask);
 
 /* Blocks until done, minutes for a program action. Not reentrant. The caller
- * must own the JTAG pins and have validated the image (NULL to identify). */
+ * must have called jtag_open() and validated the image (NULL to identify). */
 directc_result_t directc_run(directc_action_t action, const uint8_t *image, size_t size,
 			     const directc_callbacks_t *callbacks);
 

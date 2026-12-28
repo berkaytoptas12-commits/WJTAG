@@ -4,6 +4,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include "directc.h"
+#include "jtag.h"
+#include "jtag_pins.h"
 #include "tap_sim.h"
 
 static int last_percent = -1, quiet;
@@ -36,8 +38,18 @@ int main(int argc, char **argv)
 			.busy_polls = atoi(argv[3]), .fail_at_frame = atol(argv[4])};
 		sim_reset(&cfg);
 		last_percent = -1;
+		/* SPI=<kHz> uses the SPI path, SPI_OK=<kHz> is what the wires can do. */
+		jtag_speed_t speed = {.spi = getenv("SPI") != NULL, .khz = getenv("SPI") ? atoi(getenv("SPI")) : 2000};
+		if (getenv("SPI_OK"))
+			sim_spi_max_khz = atoi(getenv("SPI_OK"));
+		jtag_open(&speed);
+		sim_reset(&cfg); /* Count and hash only the action itself. */
+		sim_spi_bits = 0;
 		const directc_result_t r = directc_run(a, image, size, &cb);
+		jtag_close();
 		const sim_stats_t *s = sim_stats();
+		if (getenv("SPI"))
+			printf("\nSPI used=%d khz=%u bits=%llu of %llu\n", speed.spi, speed.khz, (unsigned long long)sim_spi_bits, (unsigned long long)s->clocks);
 		printf("\nRESULT %s error=%d detail=%u id=%08X percent=%d text=%s\n", argv[i], r.error,
 		       r.detail, r.idcode, last_percent, directc_error_text(&r));
 		printf("SIM clocks=%llu trace=%016llx frames=%u data=%016llx mode=%d enabled=%d reset=%d\n",

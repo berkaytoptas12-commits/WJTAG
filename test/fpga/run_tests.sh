@@ -17,10 +17,11 @@ sed 's/usleep(microseconds);/(void)microseconds;/; s/"\/proc\/device-tree\/compa
 printf raspberry > compatible
 gcc -w -O2 -std=gnu11 -I"$T/reference" -I"$T" -I"$V" -I"$V/JTAG" -I"$V/G5Algo" -I"$V/SPIFlash" -o ref \
     dpuser_ref.c "$V"/dp{alg,com,util}.c "$V"/JTAG/*.c "$V"/G5Algo/*.c "$V"/SPIFlash/*.c "$T"/reference/gpiod.c "$T"/tap_sim.c
-gcc -w -O2 -std=gnu11 -I"$T/host" -I"$T" -I"$D/port" -I"$D/vendor" -I"$D/vendor/JTAG" -I"$D/vendor/G5Algo" -I"$D/vendor/SPIFlash" -o port \
-    "$T"/run_host.c "$T"/tap_sim.c "$D"/port/dpuser.c "$D"/vendor/*.c "$D"/vendor/JTAG/*.c "$D"/vendor/G5Algo/*.c
+J=$T/../../components/jtag
+gcc -w -O2 -std=gnu11 -I"$T/host" -I"$T" -I"$J/include" -I"$D/port" -I"$D/vendor" -I"$D/vendor/JTAG" -I"$D/vendor/G5Algo" -I"$D/vendor/SPIFlash" -o port \
+    "$T"/run_host.c "$T"/tap_sim.c "$J"/jtag.c "$D"/port/dpuser.c "$D"/vendor/*.c "$D"/vendor/JTAG/*.c "$D"/vendor/G5Algo/*.c
 
-fail=0; ok() { echo "ok    $1"; }; bad() { echo "FAIL  $1"; fail=1; }
+ok() { echo "ok    $1"; }; fail=0; bad() { echo "FAIL  $1"; fail=1; }
 sim() { grep -a '^SIM'; }
 
 python3 -I "$T/make_dat.py" t.dat > /dev/null
@@ -34,6 +35,8 @@ for s in "$ID 0 -1 1" "$ID 1 -1 1" "$ID 7 -1 1" "$ID 1 1200 1" "0x2F8131CF 0 -1 
         r=$(SIM_ID=$1 SIM_BUSY=$2 SIM_FAIL=$3 SIM_CONNECTED=$4 ./ref -a$a t.dat | sim)
         p=$(./port t.dat $1 $2 $3 $4 1 $a | sim)
         [ -n "$r" ] && [ "$r" = "$p" ] && ok "same bits: $a, id=$1 busy=$2 fail=$3 wired=$4, $(cut -d' ' -f2 <<<"$p")" || { bad "$a $s"; echo "$r"; echo "$p"; }
+        p=$(SPI=10000 ./port t.dat $1 $2 $3 $4 1 $a | sim)
+        [ -n "$r" ] && [ "$r" = "$p" ] && ok "same bits with SPI" || { bad "SPI $a $s"; echo "$r"; echo "$p"; }
     done
 done
 
@@ -59,6 +62,10 @@ one=$(for a in program verify erase device_info program; do ./port t.dat $ID 1 -
 [ "$many" = "$one" ] && ok "repeated runs do not affect each other" || bad "repeated runs"
 
 expect() { local d=$1 want=$2; shift 2; local r; r=$(./port "$@" | grep -a "RESULT\|INVALID\|ZEROIZED\|BACK"); [[ $r == *"$want"* ]] && ok "$d: $r" || { bad "$d"; echo "$r"; }; }
+spi() { local want=$1; shift; local r; r=$(env "$@" ./port t.dat $ID 1 -1 1 1 program | grep -a "SPI used\|RESULT"); [[ $r == *"$want"*"error=0 "* ]] && ok "SPI: $* -> $(head -1 <<<"$r")" || { bad "SPI $*"; echo "$r"; }; }
+spi "used=1 khz=10000" SPI=10000
+spi "used=1 khz=5000" SPI=10000 SPI_OK=6000
+spi "used=0 khz=2000" SPI=10000 SPI_OK=100
 expect "success"          "error=0 "                 t.dat $ID 0 -1 1 1 program
 expect "identify"         "error=0 detail=0 id=5F8131CF" t.dat $ID 0 -1 1 1 identify
 expect "identify, open"   "FPGA bulunamadı"          t.dat $ID 0 -1 0 1 identify
