@@ -440,7 +440,12 @@ __STATIC_INLINE void PORT_JTAG_SETUP (void)
     if (GPIO_PIN_VALID(GPIO_NTRST)) {
         // NTRST as input with pullup.
         gpio_pullup_en(GPIO_NTRST);
+#ifdef CONFIG_ESP_DAP_NTRST_PUSH_PULL
+        gpio_ll_set_level(gpio_dev_ptr, GPIO_NTRST, 1);
+        gpio_set_direction(GPIO_NTRST, GPIO_MODE_OUTPUT);
+#else
         gpio_set_direction(GPIO_NTRST, GPIO_MODE_INPUT);
+#endif
     }
 
     if (GPIO_PIN_VALID(GPIO_NRESET)) {
@@ -671,8 +676,13 @@ __STATIC_FORCEINLINE void     PIN_nTRST_OUT  (uint32_t bit)
         return;
 
     if(bit & 1) {
+#ifdef CONFIG_ESP_DAP_NTRST_PUSH_PULL
+        gpio_ll_set_level(gpio_dev_ptr, GPIO_NTRST, 1);
+        gpio_ll_output_enable(gpio_dev_ptr, GPIO_NTRST);
+#else
         // Set to input (pullup was enabled).
         gpio_ll_output_disable(gpio_dev_ptr, GPIO_NTRST);
+#endif
     }
     else {
         // Drive low.

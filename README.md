@@ -124,7 +124,27 @@ Wi-Fi desteği (`cmsis-dap backend tcp`) OpenOCD 0.12.0'da **yok**; güncel geli
 git clone https://github.com/openocd-org/openocd && cd openocd && ./bootstrap && ./configure && make -j4 && sudo make install
 ```
 
-### Kullanım
+### PolarFire'ı OpenOCD ile programlama
+
+Web sayfası açmadan, tek komutla. OpenOCD dosyayı karta gönderir, FPGA'yı kart programlar:
+
+```bash
+openocd -f host/polarfire.cfg -c "pf_identify"
+```
+
+```bash
+openocd -f host/polarfire.cfg -c "pf_program C:/proje/tasarim.dat"
+```
+
+`pf_program` önce FPGA'yı bulur, dosyanın ona uygun olduğunu kontrol eder, programlar ve doğrular. Sorun olursa
+FPGA'ya yazmadan durur. Yolda Windows'ta da `/` kullan. Kart ev/iş ağındaysa başa `-c "set PROBE 192.168.1.50"`
+ekle. Komut bitince OpenOCD kapanır; her seferinde tek komut ver. Diğer komutlar dosyanın başında yazar.
+
+`pf_svf tasarim.svf`, dosyayı OpenOCD'nin kendi SVF oynatıcısıyla çalıştırır. Doğru çalışır ama her blok için ağda
+bir gidiş-dönüş gerekir: MPF300'de yaklaşık bir saat (emülatör ölçümünden tahmin). OpenOCD'de PolarFire için
+`program` veya `flash` komutu yoktur.
+
+### STM32 gibi hedefler
 
 SWD için yalnızca TCK (SWCLK), TMS (SWDIO) ve GND gerekir. nRESET H1.9'da (GPIO21), hedef seri portu
 H1.5 (TX, GPIO34) ve H1.3'tedir (RX, GPIO35). FPGA programlanırken OpenOCD bağlanamaz, tersi de geçerlidir.

@@ -1237,6 +1237,14 @@ menu "CMSIS-DAP configuration"
             Reported to the host as the Target Board Name string.
             Usually the model name of the board itself.
 
+    config ESP_DAP_NTRST_PUSH_PULL
+        bool "Drive nTRST high in JTAG mode"
+        default n
+        help
+            Normally nTRST is only pulled up weakly while it is inactive.
+            Boards that pull it down, as some FPGA boards do, then keep the
+            TAP in reset. Enable if nothing else drives nTRST.
+
     config ESP_DAP_TCP_MAX_PKT_SIZE
         int "CMSIS-DAP maximum packet size"
         default 4096
