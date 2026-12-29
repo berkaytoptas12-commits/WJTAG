@@ -43,7 +43,7 @@ static bool inside(uint32_t offset, uint32_t len, uint32_t size)
 static bool header_ok(const player_header_t *h)
 {
 	return h->magic == PLAYER_MAGIC && h->version == PLAYER_VERSION &&
-	       (h->kind == PLAYER_STAPL || h->kind == PLAYER_SVF);
+	       (h->kind == PLAYER_STAPL || h->kind == PLAYER_SVF || h->kind == PLAYER_FIRMWARE);
 }
 
 bool player_check(const uint8_t *program, size_t available, size_t *size)
@@ -61,6 +61,8 @@ bool player_check(const uint8_t *program, size_t available, size_t *size)
 	    !inside(h.actions, h.action_count * 4u, h.size) ||
 	    h.action_count > PLAYER_MAX_ACTIONS)
 		return false;
+	if (h.kind == PLAYER_FIRMWARE && (h.code % 4 || h.code_len % 12 || h.code_len == 0))
+		return false;
 	const size_t start = offsetof(player_header_t, crc) + sizeof(h.crc);
 	if (crc32(program + start, h.size - start) != h.crc)
 		return false;
@@ -75,6 +77,8 @@ player_result_t player_run(const uint8_t *program, uint32_t action, const player
 	memcpy(&h, program, sizeof(h));
 	if (h.kind == PLAYER_STAPL)
 		return vm_run(program, action, cb);
+	if (h.kind != PLAYER_SVF)
+		return player_result(PLAYER_BAD_PROGRAM, 0);
 	return svf_run(program + h.code, h.code_len, h.scan_bytes, cb);
 }
 

@@ -8,7 +8,7 @@
 const STATES = ['RESET', 'IDLE', 'DRSELECT', 'DRCAPTURE', 'DRSHIFT', 'DREXIT1', 'DRPAUSE', 'DREXIT2',
   'DRUPDATE', 'IRSELECT', 'IRCAPTURE', 'IRSHIFT', 'IREXIT1', 'IRPAUSE', 'IREXIT2', 'IRUPDATE'];
 const STABLE = ['RESET', 'IDLE', 'DRPAUSE', 'IRPAUSE'];
-const KIND_STAPL = 1, KIND_SVF = 2;
+const KIND_STAPL = 1, KIND_SVF = 2, KIND_FIRMWARE = 3;
 const HEADER_SIZE = 56;
 
 class FileError extends Error {
@@ -1062,10 +1062,89 @@ async function compileSvf(chunks, size, name, limit) {
   return {info, data: program(KIND_SVF, code, new Uint8Array(0), info, [], {scanBytes: SEGMENT_BYTES})};
 }
 
-if (typeof module !== 'undefined') module.exports = {compileStapl, compileSvf, svfOperations, svfHeader, parseAca, FileError};
+// --- Programs for microcontrollers ------------------------------------------
+// Intel HEX, ELF and BIN files, as a list of segments that start and end at
+// multiples of 8, the unit that the flash of some STM32 is written in.
+
+const FLASH_START = 0x08000000;
+
+function parseIntelHex(src) {
+  const parts = [];
+  let base = 0, line = 0, end = false;
+  for (const raw of new TextDecoder('latin1').decode(src).split(/\r\n|\n|\r/)) {
+    line++;
+    const text = raw.trim();
+    if (!text) continue;
+    if (end) throw new FileError('dosya sonundan sonra veri var', line);
+    if (!/^:([0-9a-f]{2}){5,}$/i.test(text)) throw new FileError('HEX satırı bozuk', line);
+    const b = Uint8Array.from(text.slice(1).match(/../g), h => parseInt(h, 16));
+    if (b.length !== b[0] + 5) throw new FileError('satır uzunluğu yanlış', line);
+    if (b.reduce((a, x) => a + x, 0) & 255) throw new FileError('sağlama toplamı yanlış', line);
+    const data = b.subarray(4, -1), type = b[3], word = data[0] * 256 + data[1];
+    if (type === 0) parts.push({address: base + b[1] * 256 + b[2], data});
+    else if (type === 1) end = true;
+    else if (type === 2) base = word * 16;
+    else if (type === 4) base = word * 65536;
+    else if (type !== 3 && type !== 5) throw new FileError(`HEX kayıt türü ${type} bilinmiyor`, line);
+  }
+  if (!end) throw new FileError('HEX dosyası yarım: son satır yok');
+  return parts;
+}
+
+function parseElf(src) {
+  const view = new DataView(src.buffer, src.byteOffset, src.length), parts = [];
+  const broken = () => new FileError('ELF dosyası bozuk');
+  if (src.length < 52) throw broken();
+  if (src[4] !== 1 || src[5] !== 1 || view.getUint16(18, true) !== 40) throw new FileError('bu ELF dosyası 32 bit ARM için değil');
+  const table = view.getUint32(28, true), size = view.getUint16(42, true), count = view.getUint16(44, true);
+  if (size < 32 || table + size * count > src.length) throw broken();
+  for (let i = 0; i < count; i++) {
+    const at = table + i * size, length = view.getUint32(at + 16, true), offset = view.getUint32(at + 4, true);
+    if (view.getUint32(at, true) !== 1 || length === 0) continue;   // Only what is loaded.
+    if (offset + length > src.length) throw broken();
+    parts.push({address: view.getUint32(at + 12, true), data: src.subarray(offset, offset + length)});   // Where it is stored, not where it runs.
+  }
+  return parts;
+}
+
+function compileFirmware(src, name, address = FLASH_START) {
+  let format = 'BIN', parts;
+  if (src.length > 4 && src[0] === 0x7f && src[1] === 0x45 && src[2] === 0x4c && src[3] === 0x46) { format = 'ELF'; parts = parseElf(src); }
+  else if (/\.(hex|ihex)$/i.test(name)) { format = 'HEX'; parts = parseIntelHex(src); }
+  else if (/\.(elf|axf)$/i.test(name)) throw new FileError('bu bir ELF dosyası değil');
+  else parts = [{address, data: src}];
+  parts = parts.filter(p => p.data.length).sort((a, b) => a.address - b.address);
+  if (!parts.length) throw new FileError('dosyada yüklenecek veri yok');
+
+  // Neighbours become one segment, gaps up to 64 bytes are filled.
+  const segments = [];
+  let bytes = 0;
+  for (const p of parts) {
+    const end = p.address + p.data.length, last = segments[segments.length - 1];
+    if (end > 0x100000000) throw new FileError('adres 32 bitten büyük');
+    if (last && p.address < last.end) throw new FileError(`0x${p.address.toString(16)} adresinde iki farklı veri var`);
+    if (last && p.address - last.end <= 64) { last.parts.push(p); last.end = end; }
+    else segments.push({start: p.address, end, parts: [p]});
+    bytes += p.data.length;
+  }
+  const table = new Uint8Array(segments.length * 12), view = new DataView(table.buffer);
+  const outer = segments.map(s => [Math.floor(s.start / 8) * 8, Math.ceil(s.end / 8) * 8]);
+  const data = new Uint8Array(outer.reduce((n, [a, b]) => n + b - a, 0)).fill(0xff);
+  let at = 0;
+  segments.forEach((s, i) => {
+    const [from, to] = outer[i];
+    [from, to - from, at].forEach((v, k) => view.setUint32(i * 12 + k * 4, v, true));
+    for (const p of s.parts) data.set(p.data, at + p.address - from);
+    at += to - from;
+  });
+  const info = {kind: 'firmware', name, format, bytes, start: segments[0].start, end: segments[segments.length - 1].end};
+  return {info, data: program(KIND_FIRMWARE, table, data, info, [], {})};
+}
+
+if (typeof module !== 'undefined') module.exports = {compileFirmware, compileStapl, compileSvf, svfOperations, svfHeader, parseAca, FileError};
 
 // --- Browser worker --------------------------------------------------------
-// {compile: File, limit}        -> {info, data} | {tooLarge} | {error}
+// {compile: File, limit, address} -> {info, data} | {tooLarge} | {error}
 // {stream: File}, after the board has started the action "stream" -> {sent}
 // {stop: true} ends a stream.
 
@@ -1139,6 +1218,7 @@ if (typeof WorkerGlobalScope !== 'undefined' && self instanceof WorkerGlobalScop
       }
       const f = m.compile;
       const r = /\.svf$/i.test(f.name) ? await compileSvf(fileChunks(f), f.size, f.name, m.limit)
+        : /\.(hex|ihex|bin|elf|axf)$/i.test(f.name) ? compileFirmware(new Uint8Array(await f.arrayBuffer()), f.name, m.address)
         : compileStapl(new Uint8Array(await f.arrayBuffer()), f.name);
       if (!r || r.data.length > m.limit) self.postMessage({tooLarge: true});
       else self.postMessage(r, [r.data.buffer]);

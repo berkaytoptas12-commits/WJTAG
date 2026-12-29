@@ -49,6 +49,7 @@ typedef struct {
     status_ui_fpga_t fpga;
     int fpga_percent;
     bool fpga_writing;          // Power must stay on.
+    const char *fpga_target;    // "FPGA" or "STM32"
     const char *fpga_title;     // One or two short words.
     const char *fpga_text;
 } status_ui_state_t;

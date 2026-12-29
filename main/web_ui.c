@@ -4,11 +4,12 @@
  *   GET  /              web page
  *   GET  /loader.js     SVF/STAPL compiler, used by the page
  *   GET  /api/status    JSON
- *   GET  /api/info      JSON about the stored SVF/STAPL file
+ *   GET  /api/info      JSON about the stored file, unless it is .dat
  *   GET  /api/log?from= output from this offset
  *   POST /api/image     file as raw body: .dat, or compiled by loader.js
  *   POST /api/run?action=identify|device_info|program|verify|erase|play|stream
- *                 &entry=<STAPL action> &spi=0|1 &khz=<TCK limit>
+ *                        |stm32_identify|stm32_program|stm32_verify|stm32_erase
+ *                 &entry=<STAPL action> &spi=0|1 &khz=<TCK or SWCLK limit>
  *   POST /api/stream?n= piece number n of a streamed SVF program, if there is
  *                       room
  *   POST /api/cancel
@@ -51,6 +52,10 @@ static const char *const action_names[] = {
     [FPGA_ERASE] = "erase",
     [FPGA_PLAY] = "play",
     [FPGA_STREAM] = "stream",
+    [FPGA_STM32_IDENTIFY] = "stm32_identify",
+    [FPGA_STM32_PROGRAM] = "stm32_program",
+    [FPGA_STM32_VERIFY] = "stm32_verify",
+    [FPGA_STM32_ERASE] = "stm32_erase",
 };
 _Static_assert(sizeof(action_names) / sizeof(action_names[0]) == FPGA_ACTION_COUNT,
         "action_names");
@@ -107,6 +112,7 @@ static esp_err_t status_handler(httpd_req_t *req)
         [FPGA_FILE_DAT] = "dat",
         [FPGA_FILE_STAPL] = "stapl",
         [FPGA_FILE_SVF] = "svf",
+        [FPGA_FILE_FIRMWARE] = "firmware",
     };
     fpga_status_t s;
     char json[640];
@@ -122,8 +128,9 @@ static esp_err_t status_handler(httpd_req_t *req)
             s.speed.khz);
     if (s.has_result)
         snprintf(json + len, sizeof(json) - len,
-                "{\"error\":%d,\"detail\":%" PRId32 ",\"idcode\":\"%08" PRIX32 "\",\"text\":\"%s\"}}",
-                s.result.error, s.result.detail, s.result.idcode, s.result.text);
+                "{\"error\":%d,\"detail\":%" PRId32 ",\"idcode\":\"%08" PRIX32 "\",\"chip\":\"%s\",\"text\":\"%s\"}}",
+                s.result.error, s.result.detail, s.result.idcode, s.result.chip,
+                s.result.text);
     else
         snprintf(json + len, sizeof(json) - len, "null}");
 

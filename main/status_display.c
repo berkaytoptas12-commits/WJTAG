@@ -82,6 +82,10 @@ static void collect_fpga_state(status_ui_state_t *ui)
         [FPGA_ERASE] = "Siliniyor",
         [FPGA_PLAY] = "Çalışıyor",
         [FPGA_STREAM] = "Çalışıyor",
+        [FPGA_STM32_IDENTIFY] = "Aranıyor",
+        [FPGA_STM32_PROGRAM] = "Programlanıyor",
+        [FPGA_STM32_VERIFY] = "Doğrulanıyor",
+        [FPGA_STM32_ERASE] = "Siliniyor",
     };
     static const char *const done_titles[] = {
         [FPGA_IDENTIFY] = "FPGA bulundu",
@@ -91,12 +95,20 @@ static void collect_fpga_state(status_ui_state_t *ui)
         [FPGA_ERASE] = "Silindi",
         [FPGA_PLAY] = "Tamamlandı",
         [FPGA_STREAM] = "Tamamlandı",
+        [FPGA_STM32_IDENTIFY] = "STM32 bulundu",
+        [FPGA_STM32_PROGRAM] = "Programlandı",
+        [FPGA_STM32_VERIFY] = "Doğrulandı",
+        [FPGA_STM32_ERASE] = "Silindi",
     };
-    static char code[32];
+    static char code[48];
     fpga_status_t fpga;
 
     fpga_programmer_get_status(&fpga);
     ui->fpga_percent = fpga.percent;
+    const bool stm32 = fpga.action >= FPGA_STM32_IDENTIFY &&
+            fpga.action <= FPGA_STM32_ERASE;
+    ui->fpga_target = fpga.state == FPGA_UPLOADING ? "Dosya" :
+            stm32 ? "STM32" : "FPGA";
     if (fpga.state == FPGA_UPLOADING) {
         ui->fpga = STATUS_UI_FPGA_BUSY;
         ui->fpga_title = "Dosya alınıyor";
@@ -104,13 +116,18 @@ static void collect_fpga_state(status_ui_state_t *ui)
         ui->fpga = STATUS_UI_FPGA_BUSY;
         ui->fpga_title = busy_titles[fpga.action];
         ui->fpga_writing = fpga.action != FPGA_IDENTIFY &&
-                fpga.action != FPGA_DEVICE_INFO && fpga.action != FPGA_VERIFY;
+                fpga.action != FPGA_DEVICE_INFO && fpga.action != FPGA_VERIFY &&
+                fpga.action != FPGA_STM32_IDENTIFY &&
+                fpga.action != FPGA_STM32_VERIFY;
     } else if (fpga.has_result && esp_timer_get_time() - fpga.result_time <
             FPGA_RESULT_MS * 1000LL) {
         if (fpga.result.error == 0) {
             ui->fpga = STATUS_UI_FPGA_OK;
             ui->fpga_title = done_titles[fpga.action];
-            if (fpga.result.idcode != 0)
+            if (stm32)     // The name only; the size does not fit.
+                snprintf(code, sizeof(code), "%.*s",
+                        (int)strcspn(fpga.result.chip, ","), fpga.result.chip);
+            else if (fpga.result.idcode != 0)
                 snprintf(code, sizeof(code), "ID %08lX",
                         (unsigned long)fpga.result.idcode);
             else
@@ -118,8 +135,8 @@ static void collect_fpga_state(status_ui_state_t *ui)
         } else {
             ui->fpga = STATUS_UI_FPGA_FAILED;
             ui->fpga_title = fpga.result.text;
-            snprintf(code, sizeof(code), "kod %d / %ld", fpga.result.error,
-                    (long)fpga.result.detail);
+            snprintf(code, sizeof(code), stm32 ? "kod %d / %lX" : "kod %d / %ld",
+                    fpga.result.error, (long)fpga.result.detail);
         }
         ui->fpga_text = code;
     }

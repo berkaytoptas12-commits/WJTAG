@@ -3,7 +3,8 @@
  *
  * Keeps one programming file in flash and runs it: a Libero .dat file with
  * DirectC, or a program compiled from SVF or STAPL with the player. SVF
- * programs that do not fit can be streamed.
+ * programs that do not fit can be streamed. Firmware for an STM32 goes into
+ * its flash over SWD.
  */
 #ifndef FPGA_PROGRAMMER_H
 #define FPGA_PROGRAMMER_H
@@ -25,6 +26,7 @@ typedef enum {
     FPGA_FILE_DAT,
     FPGA_FILE_STAPL,
     FPGA_FILE_SVF,
+    FPGA_FILE_FIRMWARE,
 } fpga_file_t;
 
 typedef enum {
@@ -35,6 +37,10 @@ typedef enum {
     FPGA_ERASE,
     FPGA_PLAY,          // Needs an SVF or STAPL file.
     FPGA_STREAM,
+    FPGA_STM32_IDENTIFY, // Needs no file.
+    FPGA_STM32_PROGRAM,  // These two need firmware.
+    FPGA_STM32_VERIFY,
+    FPGA_STM32_ERASE,
     FPGA_ACTION_COUNT,
 } fpga_action_t;
 
@@ -43,6 +49,7 @@ typedef struct {
     int32_t detail;
     uint32_t idcode;    // 0 if unknown.
     const char *text;   // In Turkish.
+    char chip[48];      // STM32 only, else empty.
 } fpga_result_t;
 
 typedef struct {

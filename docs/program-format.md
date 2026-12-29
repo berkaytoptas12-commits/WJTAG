@@ -1,7 +1,7 @@
 # Program format
 
-`main/web/loader.js` compiles SVF and STAPL files in the browser to this format;
-`components/player` runs it on the board. The board checks everything it reads.
+`main/web/loader.js` compiles SVF, STAPL, HEX, ELF and BIN files in the browser to this format;
+`components/player` and `components/stm32` run it on the board. The board checks everything it reads.
 
 All numbers are little endian. *Number* below means unsigned LEB128 (7 bits per byte,
 least significant first, at most 32 bits). Bit strings start with the bit that is shifted first,
@@ -13,7 +13,7 @@ in bit 0 of byte 0.
 |---|---|---|
 | 0 | 4 | `WJTG` |
 | 4 | 1 | version, 1 |
-| 5 | 1 | kind: 1 STAPL, 2 SVF |
+| 5 | 1 | kind: 1 STAPL, 2 SVF, 3 firmware |
 | 6 | 2 | number of STAPL actions |
 | 8 | 4 | size of the whole program; 0 in a stream |
 | 12 | 4 | CRC-32 of everything from offset 16; 0 in a stream |
@@ -26,6 +26,11 @@ in bit 0 of byte 0.
 | 52 | 4 | SVF: bytes of the longest scan segment |
 
 A stream is a header, with only the last field used, followed directly by the operations.
+
+## Firmware
+
+The code is a table of segments, three 32-bit numbers each: address, length and offset in the constant data.
+Addresses and lengths are multiples of 8, the addresses ascend and the segments do not overlap.
 
 ## SVF operations
 

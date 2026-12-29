@@ -18,6 +18,7 @@ jobs:
           git -C "$RUNNER_TEMP/directc" checkout -q 4803af3
       - run: test/fpga/run_tests.sh "$RUNNER_TEMP/directc"
       - run: test/player/run_tests.sh
+      - run: test/stm32/run_tests.sh
 
   firmware:
     name: Firmware (${{ matrix.board }})

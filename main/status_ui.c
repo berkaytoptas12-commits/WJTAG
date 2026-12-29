@@ -145,7 +145,7 @@ static void show_fpga(const status_ui_state_t *s)
 {
     char buf[16];
 
-    set_text(net_label, "FPGA");
+    set_text(net_label, s->fpga_target);
     set_text(info2_label, "");
     if (s->fpga == STATUS_UI_FPGA_BUSY) {
         set_accent(COLOR_READY);

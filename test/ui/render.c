@@ -70,11 +70,13 @@ int main(int argc, char **argv)
     shot(dir, "9_after_notice", &a);
     status_ui_state_t f = a;
     f.client_connected = false; f.fpga = STATUS_UI_FPGA_BUSY; f.fpga_percent = 37;
-    f.fpga_writing = true; f.fpga_title = "Programlanıyor";
+    f.fpga_target = "FPGA"; f.fpga_writing = true; f.fpga_title = "Programlanıyor";
     shot(dir, "a_fpga_busy", &f);
     f.fpga = STATUS_UI_FPGA_OK; f.fpga_title = "Programlandı"; f.fpga_text = "ID 5F8131CF";
     shot(dir, "b_fpga_ok", &f);
     f.fpga = STATUS_UI_FPGA_FAILED; f.fpga_title = "Yanlış FPGA dosyası"; f.fpga_text = "kod 6 / 32772";
     shot(dir, "c_fpga_failed", &f);
+    f.fpga = STATUS_UI_FPGA_OK; f.fpga_target = "STM32"; f.fpga_title = "Programlandı"; f.fpga_text = "STM32F405/407/415/417";
+    shot(dir, "d_stm32_ok", &f);
     return 0;
 }

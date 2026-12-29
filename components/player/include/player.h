@@ -21,6 +21,7 @@
 typedef enum {
 	PLAYER_STAPL = 1, /* Byte code for the virtual machine in vm.c. */
 	PLAYER_SVF = 2,   /* A list of operations; can be streamed. */
+	PLAYER_FIRMWARE = 3, /* For components/stm32. Not for player_run(). */
 } player_kind_t;
 
 typedef struct {

@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MIT
-// usage: node compile.js <file.svf|file.stp> <output> [stream]
+// usage: node compile.js <file.svf> <output> [stream]
+//        node compile.js <file.stp|file.hex|file.elf> <output>
+//        node compile.js <file.bin> <output> [address]
 const fs = require('fs');
 const path = require('path');
 const loader = require('../../main/web/loader.js');
@@ -14,6 +16,7 @@ const loader = require('../../main/web/loader.js');
       fs.writeFileSync(output, Buffer.concat(parts));
     } else {
       const r = /\.svf$/i.test(input) ? await loader.compileSvf(chunks(), src.length, path.basename(input), 14 << 20)
+        : /\.(hex|bin|elf|axf)$/i.test(input) ? loader.compileFirmware(src, path.basename(input), stream && Number(stream))
         : loader.compileStapl(src, path.basename(input));
       if (!r) { console.log('TOO LARGE'); process.exit(3); }
       fs.writeFileSync(output, r.data);

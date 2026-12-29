@@ -1,18 +1,27 @@
-# WJTAG: PolarFire için kablosuz JTAG programlayıcı
+# WJTAG: kablosuz programlayıcı (FPGA ve STM32)
 
-Waveshare ESP32-S3-LCD-1.28 kartı, programlama dosyasını tarayıcıdan alır ve PolarFire FPGA'yı
-(MPF300T) JTAG üzerinden programlar. Libero'nun **DAT**, **STAPL** (`.stp`) ve **SVF** dosyalarını açar.
-Durum yuvarlak ekranda görünür. Aynı kart, OpenOCD ile STM32 gibi hedefler için CMSIS-DAP
-programlayıcı olarak da çalışır.
+Waveshare ESP32-S3-LCD-1.28 kartını Wi-Fi üzerinden çalışan genel bir programlayıcıya çevirir. Dosyayı
+<http://wjtag.local> sayfasına bırakırsın, kart hedefi kendisi programlar ve doğrular. Durum yuvarlak ekranda görünür.
+
+| Hedef | Bağlantı | Dosya | Nasıl |
+|---|---|---|---|
+| **PolarFire FPGA** (MPF300T) | JTAG, SPI ile | DAT, STAPL | Web sayfası |
+| **Diğer FPGA ve CPLD'ler** | JTAG, SPI ile | SVF, STAPL | Web sayfası |
+| **STM32** F0, F1, F2, F3, F4, F7, G0, G4, L4 | SWD | HEX, ELF, BIN | Web sayfası |
+| **Diğer STM32'ler ve ARM işlemciler**, hata ayıklama | SWD veya JTAG | HEX, ELF, BIN | OpenOCD |
 
 ![Web arayüzü](docs/arayuz.png)
 
 ![Kartın ekranı](docs/ekran.png)
 
-> **Durum:** Emülatörde ve simüle edilen bir FPGA ile denendi. Gerçek kartta ve gerçek bir
-> MPF300T'de henüz denenmedi. Aşağıdaki sırayı izle.
+> **Durum:** Emülatörde, simüle edilen bir FPGA ve STM32 ile denendi. Gerçek kartta, gerçek bir MPF300T'de ve
+> gerçek bir STM32'de henüz denenmedi. Aşağıdaki sırayı izle.
 
 ## 1. Bağlantı
+
+Aynı anda yalnızca bir hedef bağla: FPGA ve STM32 aynı pinleri kullanır.
+
+### FPGA (JTAG)
 
 | Sinyal | ESP32 kartı, H1 pini (GPIO) | FPGA kartı, 10 pinli JTAG konnektörü |
 |---|---|---|
@@ -35,6 +44,18 @@ Bağlamadan önce:
 
 Konnektör sırası [Microchip DirectC](https://github.com/microchip-fpga/directc) belgesindendir; kendi
 kartının şemasıyla karşılaştır.
+
+### STM32 (SWD)
+
+| Sinyal | ESP32 kartı, H1 pini (GPIO) | STM32 kartı |
+|---|---|---|
+| SWCLK | 17 (GPIO15) | SWCLK (PA14) |
+| SWDIO | 15 (GPIO16) | SWDIO (PA13) |
+| GND | 20 | GND |
+| NRST | 9 (GPIO21) | NRST. Zorunlu değil, ama program SWD pinlerini kapatıyorsa gerekir |
+
+STM32 kendi beslemesiyle ve **3,3 V** ile çalışsın. H1.18 (5 V) burada da SWCLK'nin tam karşısındadır.
+Üzerinde ST-Link olan kartlarda (Nucleo, Discovery) ST-Link'i jumper'larla ayır.
 
 ## 2. Firmware'i karta yükleme
 
@@ -118,7 +139,29 @@ STAPL dosyasında bu sınır 4 MHz'tir. Günlükte `Dosyanın hız sınırı` sa
 | Programlama başarısız | Günlükteki `ERROR_CODE` satırına bak; gürültüde hızı düşür |
 | TDO beklenenden farklı (SVF) | Günlükte dosyanın satır numarası, beklenen ve okunan değer var |
 
-## 4. OpenOCD (STM32 ve diğer hedefler)
+## 4. STM32'yi programlama
+
+1. <http://wjtag.local> sayfasında hedef olarak **STM32 (SWD)** seç.
+2. **STM32'yi bul**'a bas. Hiçbir şey yazmaz; çipin adını, flash boyutunu ve okuma korumasını gösterir.
+3. HEX, ELF veya BIN dosyasını seç veya sayfaya bırak. BIN dosyası adres taşımaz: yazılacağı yer **.bin** kutusundaki
+   adrestir (normalde `0x08000000`). Kutuyu dosyayı seçmeden önce doldur.
+4. **Programla ve doğrula**: yalnızca kullanılan sayfalar silinir, yazılır ve geri okunup karşılaştırılır. Sonra STM32
+   yeniden başlar.
+
+| Mesaj | Ne yapmalı |
+|---|---|
+| STM32 bulunamadı | SWDIO, SWCLK, GND ve beslemeyi kontrol et. Program SWD pinlerini kapatıyor veya uyuyorsa NRST'yi de bağla |
+| Bu çip desteklenmiyor | OpenOCD kullan (5. bölüm): H7, L0, L1, U5, H5, WB, WL ve diğerleri |
+| Okuma koruması açık | STM32CubeProgrammer ile kaldır. Bu, flash'ı siler |
+| Dosya flash'a sığmıyor | Dosya başka bir çip için derlenmiş ya da BIN adresi yanlış |
+| Doğrulama başarısız, SWD bağlantısı koptu | Kabloları kısalt, hızı düşür |
+
+Kart, seçenek baytlarına (option bytes) hiç dokunmaz: koruma ne açabilir ne kaldırabilir. F2, F4 ve F7 için besleme en az
+2,7 V olmalıdır. İki bankalı bölünmüş F42x (1 MB) ve F76x flash düzenleri desteklenmez, kart bunu yazmadan söyler.
+
+SWD'de veri tek hat üzerinden iki yönde akar. Bu yüzden SPI ile değil GPIO ile sürülür.
+
+## 5. OpenOCD (diğer hedefler ve hata ayıklama)
 
 Wi-Fi desteği (`cmsis-dap backend tcp`) OpenOCD 0.12.0'da **yok**; güncel geliştirme sürümü gerekir.
 
@@ -150,7 +193,7 @@ ekle. Komut bitince OpenOCD kapanır; her seferinde tek komut ver. Diğer komutl
 bir gidiş-dönüş gerekir: MPF300'de yaklaşık bir saat (emülatör ölçümünden tahmin). OpenOCD'de PolarFire için
 `program` veya `flash` komutu yoktur.
 
-### STM32 gibi hedefler
+### İşlemciler: yükleme ve hata ayıklama
 
 SWD için yalnızca TCK (SWCLK), TMS (SWDIO) ve GND gerekir. nRESET H1.9'da (GPIO21), hedef seri portu
 H1.5 (TX, GPIO34) ve H1.3'tedir (RX, GPIO35). FPGA programlanırken OpenOCD bağlanamaz, tersi de geçerlidir.
@@ -175,7 +218,7 @@ JTAG zincirinde ne olduğunu görmek için hedef dosyası vermeden:
 openocd -f host/wireless-jtag.cfg -c "init; scan_chain; shutdown"
 ```
 
-## 5. Ev/iş ağına bağlama
+## 6. Ev/iş ağına bağlama
 
 Kendi ağı açıkken bilgisayar internetsiz kalır. Var olan ağı kullanmak için seri konsola
 (USB, 115200 baud) şunu yaz:
@@ -197,7 +240,7 @@ Aynı hareket kartı yeniden kendi ağına döndürür. Şifre yanlışsa da kur
 
 | Port | İşlev |
 |---|---|
-| 80 | FPGA programlama sayfası |
+| 80 | Programlama sayfası |
 | 4441 | CMSIS-DAP (OpenOCD) |
 | 4442 | Hedefin seri portu (115200, `uart` komutuyla değişir) |
 | 4440 | Konsol (`help` yaz) |
@@ -218,7 +261,7 @@ idf.py build flash monitor
 
 ## Testler
 
-Donanım gerektirmez; hepsi sanal bir FPGA kullanır.
+Donanım gerektirmez; hepsi sanal bir FPGA veya STM32 kullanır.
 
 ```bash
 git clone https://github.com/microchip-fpga/directc /tmp/directc && test/fpga/run_tests.sh /tmp/directc
@@ -233,6 +276,13 @@ test/player/run_tests.sh
 SVF/STAPL derleyicisini (`main/web/loader.js`) ve karttaki oynatıcıyı (`components/player`) sınar, bozuk
 programları da dener. MPF300T için Libero'dan alınmış bir `.stp` dosyası verilirse onu da çalıştırır. Dosya biçimi:
 [docs/program-format.md](docs/program-format.md).
+
+```bash
+test/stm32/run_tests.sh
+```
+
+STM32 programlayıcısını (`components/stm32`) ve HEX/ELF/BIN dönüştürücüsünü 42 çip türünde sınar. Sanal STM32'nin
+kendisi de OpenOCD'nin sürücüleriyle sınanır: `test/stm32/openocd_check.sh <openocd> <tcl klasörü>`.
 
 ## Kaynak ve lisans
 

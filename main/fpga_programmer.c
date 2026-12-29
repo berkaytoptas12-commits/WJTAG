@@ -19,6 +19,7 @@
 #include "fpga_programmer.h"
 #include "jtag_bus.h"
 #include "player.h"
+#include "stm32.h"
 
 #define TASK_STACK      6144
 #define TASK_PRIORITY   4
@@ -99,8 +100,9 @@ static void check_image(void)
     fpga_file_t file = FPGA_FILE_NONE;
 
     if (image != NULL && player_check(image, partition->size, &size)) {
-        file = ((const player_header_t *)image)->kind == PLAYER_STAPL ?
-                FPGA_FILE_STAPL : FPGA_FILE_SVF;
+        const uint8_t kind = ((const player_header_t *)image)->kind;
+        file = kind == PLAYER_STAPL ? FPGA_FILE_STAPL :
+                kind == PLAYER_SVF ? FPGA_FILE_SVF : FPGA_FILE_FIRMWARE;
     } else if (image != NULL && directc_check_image(image, partition->size, &size)) {
         file = FPGA_FILE_DAT;
         directc_image_idcode(image, &idcode, &mask);
@@ -261,6 +263,38 @@ static fpga_result_t run_action(fpga_action_t action, uint32_t entry)
             .idcode = r.idcode, .text = directc_error_text(&r) };
 }
 
+static bool is_stm32(fpga_action_t action)
+{
+    return action >= FPGA_STM32_IDENTIFY && action <= FPGA_STM32_ERASE;
+}
+
+static fpga_result_t run_stm32(fpga_action_t action, uint32_t khz)
+{
+    static const stm32_callbacks_t callbacks = {
+        .log = on_log,
+        .progress = on_progress,
+    };
+    static const stm32_action_t actions[] = {
+        [FPGA_STM32_IDENTIFY] = STM32_IDENTIFY,
+        [FPGA_STM32_PROGRAM] = STM32_PROGRAM,
+        [FPGA_STM32_VERIFY] = STM32_VERIFY,
+        [FPGA_STM32_ERASE] = STM32_ERASE,
+    };
+    stm32_image_t file = { 0 };
+    if (action == FPGA_STM32_PROGRAM || action == FPGA_STM32_VERIFY) {
+        const player_header_t *h = (const player_header_t *)image;
+        file.segments = (const stm32_segment_t *)(image + h->code);
+        file.count = h->code_len / sizeof(stm32_segment_t);
+        file.data = image + h->data;
+        file.data_length = h->data_len;
+    }
+    const stm32_result_t r = stm32_run(actions[action], &file, khz, &callbacks);
+    fpga_result_t result = { .error = r.error, .detail = (int32_t)r.detail,
+            .idcode = r.idcode, .text = stm32_error_text(&r) };
+    strlcpy(result.chip, r.chip, sizeof(result.chip));
+    return result;
+}
+
 static void action_task(void *arg)
 {
     const fpga_action_t action = (fpga_action_t)(intptr_t)arg;
@@ -268,20 +302,28 @@ static void action_task(void *arg)
     jtag_speed_t speed = wanted;
     char text[128];
 
-    jtag_open(&speed);
-    snprintf(text, sizeof(text), "JTAG: %s, en fazla %lu kHz%s\n",
-            speed.spi ? "SPI" : "GPIO", (unsigned long)speed.khz,
-            speed.spi != wanted.spi || speed.khz < wanted.khz ?
-            " (istenen hızda hata var, düşürüldü)" : "");
+    if (is_stm32(action)) {
+        speed.spi = false;  // SWD has one data line for both directions.
+        snprintf(text, sizeof(text), "SWD: en fazla %lu kHz\n",
+                (unsigned long)speed.khz);
+    } else {
+        jtag_open(&speed);
+        snprintf(text, sizeof(text), "JTAG: %s, en fazla %lu kHz%s\n",
+                speed.spi ? "SPI" : "GPIO", (unsigned long)speed.khz,
+                speed.spi != wanted.spi || speed.khz < wanted.khz ?
+                " (istenen hızda hata var, düşürüldü)" : "");
+    }
     on_log(NULL, text);
     xSemaphoreTake(lock, portMAX_DELAY);
     status.speed = speed;
     xSemaphoreGive(lock);
 
     const int64_t start = esp_timer_get_time();
-    const fpga_result_t result = run_action(action, action_entry);
+    const fpga_result_t result = is_stm32(action) ?
+            run_stm32(action, speed.khz) : run_action(action, action_entry);
     const int64_t end = esp_timer_get_time();
-    jtag_close();
+    if (!is_stm32(action))
+        jtag_close();
 
     snprintf(text, sizeof(text), "\nSüre: %lld.%lld s\n",
             (end - start) / 1000000, (end - start) / 100000 % 10);
@@ -315,7 +357,12 @@ static bool file_fits(fpga_action_t action)
     switch (action) {
         case FPGA_IDENTIFY:
         case FPGA_STREAM:
+        case FPGA_STM32_IDENTIFY:
+        case FPGA_STM32_ERASE:
             return true;
+        case FPGA_STM32_PROGRAM:
+        case FPGA_STM32_VERIFY:
+            return image != NULL && status.file == FPGA_FILE_FIRMWARE;
         case FPGA_PLAY:
             return image != NULL && (status.file == FPGA_FILE_STAPL ||
                     status.file == FPGA_FILE_SVF);
@@ -402,7 +449,7 @@ size_t fpga_file_info(char *buf, size_t size)
     // An upload needs the lock before it unmaps the file.
     xSemaphoreTake(lock, portMAX_DELAY);
     if (status.state != FPGA_UPLOADING && image != NULL &&
-        (status.file == FPGA_FILE_STAPL || status.file == FPGA_FILE_SVF)) {
+        status.file != FPGA_FILE_NONE && status.file != FPGA_FILE_DAT) {
         const player_header_t *h = (const player_header_t *)image;
         if (h->info_len <= size) {
             len = h->info_len;
