@@ -43,3 +43,7 @@ CONFIG_LV_FONT_MONTSERRAT_14=y
 
 # All six free GPIOs are used by JTAG.
 CONFIG_ESP_UART_BRIDGE_1_ENABLED=n
+
+# http://wjtag.local: only answers.
+CONFIG_MDNS_ENABLE_CONSOLE_CLI=n
+CONFIG_MDNS_ENABLE_BROWSE=n

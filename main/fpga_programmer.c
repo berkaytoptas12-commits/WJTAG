@@ -339,6 +339,7 @@ esp_err_t fpga_start(fpga_action_t action, uint32_t entry, jtag_speed_t speed)
                 xStreamBufferCreate(STREAM_SIZE, 1) : NULL;
         xSemaphoreTake(lock, portMAX_DELAY);
         status.action = action;
+        status.run++;
         status.has_result = false;
         log_len = 0;
         stream = buffer;

@@ -2,7 +2,7 @@
  * Runs a compiled SVF/STAPL program against the simulated FPGA.
  * usage: play <program> <action number | stream>
  * SIM_ID, SIM_BUSY, SIM_FAIL, SIM_CONNECTED configure the FPGA, SPI=<kHz> uses
- * SPI, CANCEL=1 cancels. */
+ * SPI, CANCEL=1 cancels, CANCEL=late once the stream has run dry. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -17,11 +17,18 @@ static int percent = -1;
 
 static void on_log(void *ctx, const char *text) { fputs(text, stdout); }
 static void on_progress(void *ctx, int p) { percent = p; if (getenv("PROGRESS")) printf("[%d%%]", p); }
-static bool on_cancelled(void *ctx) { return getenv("CANCEL") != NULL; }
+static bool dry;
+static bool on_cancelled(void *ctx)
+{
+	const char *c = getenv("CANCEL");
+	return c != NULL && (dry || strcmp(c, "late") != 0);
+}
 static bool on_read(void *ctx, void *buf, size_t len)
 {
-	if (len > file_len - file_pos)
+	if (len > file_len - file_pos) {
+		dry = true;
 		return false;
+	}
 	memcpy(buf, file + file_pos, len);
 	file_pos += len;
 	return true;

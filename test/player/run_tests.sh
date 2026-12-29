@@ -45,6 +45,7 @@ CANCEL=1 SIM_BUSY=100000 ./play hex.stp.bin 0 | has "STAPL cancelled" "İptal ed
 CANCEL=1 ./play program.svf.bin 0 | has "SVF cancelled" "İptal edildi"
 compile mismatch.svf m.bin > /dev/null; ./play m.bin 0 | has "SVF mismatch with line number" "Satır 7: SDR farklı" "beklenen 0F8121CF" "okunan   5F8131CF" "error=3 detail=7 " "frames=0 "
 head -c 5000 stream.bin > cut.bin; ./play cut.bin stream | has "SVF stream ends early" "Bağlantı koptu"
+CANCEL=late ./play cut.bin stream | has "SVF stream cancelled while waiting" "İptal edildi"
 head -c -9 hex.stp.bin > cut.bin; ./play cut.bin 0 | has "program cut" "INVALID" || true
 grep -q '"skipped":1' hex.stp.info && ! grep -q ZEROIZE hex.stp.info && ok "ZEROIZE is left out" || bad "ZEROIZE"
 

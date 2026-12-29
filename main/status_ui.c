@@ -208,7 +208,7 @@ void status_ui_update(const status_ui_state_t *s)
 
     set_text(main_label, s->ip);
 #ifdef CONFIG_ESP_FPGA_PROGRAMMER_ENABLED
-    set_text(port_label, "Tarayıcıda aç");
+    set_text(port_label, "wjtag.local");
 #else
     snprintf(buf, sizeof(buf), "port %d", s->port);
     set_text(port_label, buf);

@@ -83,7 +83,7 @@ player_result_t player_run_stream(const player_callbacks_t *cb)
 	player_header_t h;
 	reported_khz = 0;
 	if (!cb->read(cb->ctx, &h, sizeof(h)))
-		return player_result(PLAYER_STREAM_LOST, 0);
+		return player_result(cb->cancelled(cb->ctx) ? PLAYER_CANCELLED : PLAYER_STREAM_LOST, 0);
 	if (!header_ok(&h) || h.kind != PLAYER_SVF)
 		return player_result(PLAYER_BAD_PROGRAM, 0);
 	return svf_run(NULL, 0, h.scan_bytes, cb);

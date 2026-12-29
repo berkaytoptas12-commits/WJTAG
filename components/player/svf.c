@@ -45,7 +45,7 @@ static bool get(reader_t *r, void *buf, size_t len)
 		return false;
 	if (r->code == NULL) {
 		if (!r->cb->read(r->cb->ctx, buf, len))
-			r->error = PLAYER_STREAM_LOST;
+			r->error = r->cb->cancelled(r->cb->ctx) ? PLAYER_CANCELLED : PLAYER_STREAM_LOST;
 	} else if (len > r->left) {
 		r->error = PLAYER_BAD_PROGRAM;
 	} else {

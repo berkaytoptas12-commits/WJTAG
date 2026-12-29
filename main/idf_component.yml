@@ -5,6 +5,9 @@ dependencies:
   # Reentrant, multi-instance line editing for the TCP console.
   espressif/esp_linenoise:
     version: "^1.0.0"
+  # http://wjtag.local
+  espressif/mdns:
+    version: "^1.16.1"
   # Round status display.
   espressif/esp_lcd_gc9a01:
     version: "^2.0.4"

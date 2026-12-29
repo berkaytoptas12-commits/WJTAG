@@ -48,6 +48,7 @@ typedef struct {
 typedef struct {
     fpga_state_t state;
     fpga_action_t action;       // Running or last action.
+    uint32_t run;               // Counts the actions since boot.
     int percent;                // Upload or action.
     fpga_file_t file;
     size_t file_size;

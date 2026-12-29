@@ -13,6 +13,8 @@
  *                       room
  *   POST /api/cancel
  *
+ * The page is also at http://wjtag.local, whatever the IP address is.
+ *
  * There is no login: whoever is on the network may program the FPGA, as with
  * the CMSIS-DAP port. Other web sites must not, see is_own_request().
  */
@@ -22,12 +24,15 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 
 #include "esp_http_server.h"
+#include "mdns.h"
 
 #include "fpga_programmer.h"
 #include "web_ui.h"
 
+#define HOSTNAME            "wjtag"
 #define UPLOAD_BUF_SIZE     4096
 #define UPLOAD_TIMEOUTS     6       // Of 5 seconds each.
 #define INFO_SIZE           8192
@@ -59,13 +64,21 @@ static esp_err_t send_text(httpd_req_t *req, const char *code, const char *text)
 
 // Keeps other web sites, open in a browser on this network, from sending
 // commands. The custom header needs a CORS permission that is never given,
-// and a host name instead of an IP address suggests DNS rebinding.
+// and a host name other than our own suggests DNS rebinding.
 static bool is_own_request(httpd_req_t *req)
 {
-    char host[64];
-    return httpd_req_get_hdr_value_len(req, "X-JTAG") > 0 &&
-           httpd_req_get_hdr_value_str(req, "Host", host, sizeof(host)) == ESP_OK &&
-           (isdigit((unsigned char)host[0]) || host[0] == '[');
+    char host[MDNS_NAME_BUF_LEN + 16], name[MDNS_NAME_BUF_LEN];
+    if (httpd_req_get_hdr_value_len(req, "X-JTAG") == 0 ||
+        httpd_req_get_hdr_value_str(req, "Host", host, sizeof(host)) != ESP_OK)
+        return false;
+    if (isdigit((unsigned char)host[0]) || host[0] == '[')
+        return true;
+    // Not always HOSTNAME: a second board on the network becomes wjtag-2.
+    if (mdns_hostname_get(name) != ESP_OK)
+        return false;
+    const size_t len = strlen(name);
+    host[strcspn(host, ":")] = '\0';
+    return strncasecmp(host, name, len) == 0 && strcasecmp(host + len, ".local") == 0;
 }
 
 static esp_err_t page_handler(httpd_req_t *req)
@@ -100,10 +113,10 @@ static esp_err_t status_handler(httpd_req_t *req)
 
     fpga_programmer_get_status(&s);
     int len = snprintf(json, sizeof(json),
-            "{\"state\":\"%s\",\"action\":\"%s\",\"percent\":%d,\"room\":%u,"
+            "{\"state\":\"%s\",\"action\":\"%s\",\"run\":%" PRIu32 ",\"percent\":%d,\"room\":%u,"
             "\"file\":{\"kind\":\"%s\",\"size\":%u,\"max\":%u,\"idcode\":\"%08" PRIX32 "\"},"
             "\"speed\":{\"spi\":%s,\"khz\":%" PRIu32 "},\"result\":",
-            states[s.state], action_names[s.action], s.percent,
+            states[s.state], action_names[s.action], s.run, s.percent,
             (unsigned)s.stream_room, files[s.file], (unsigned)s.file_size,
             (unsigned)s.file_max, s.file_idcode, s.speed.spi ? "true" : "false",
             s.speed.khz);
@@ -321,7 +334,16 @@ esp_err_t web_ui_start(void)
     esp_err_t err = httpd_start(&server, &config);
     for (size_t i = 0; err == ESP_OK && i < sizeof(uris) / sizeof(uris[0]); i++)
         err = httpd_register_uri_handler(server, &uris[i]);
+    if (err != ESP_OK)
+        return err;
+
+    // The page works without the name too.
+    err = mdns_init();
     if (err == ESP_OK)
-        printf("Web page for FPGA programming on port %d.\n", config.server_port);
-    return err;
+        err = mdns_hostname_set(HOSTNAME);
+    if (err == ESP_OK)
+        err = mdns_service_add("WJTAG", "_http", "_tcp", config.server_port, NULL, 0);
+    printf("Web page for FPGA programming on port %d%s.\n", config.server_port,
+            err == ESP_OK ? ", http://" HOSTNAME ".local" : "; no mDNS");
+    return ESP_OK;
 }

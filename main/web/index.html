@@ -4,196 +4,404 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>WJTAG</title>
+<link rel="icon" href="data:,">
 <style>
-:root { color-scheme: light dark; --bg:#f5f6f8; --card:#fff; --text:#16202c; --muted:#5a6675; --line:#d9dee5; --accent:#0a66c2; --ok:#137a3d; --bad:#b3261e }
-@media (prefers-color-scheme: dark) { :root { --bg:#0f1419; --card:#1a2129; --text:#e8ecf1; --muted:#9aa7b5; --line:#303a45; --accent:#5aa9f5; --ok:#4cc47c; --bad:#ff8a80 } }
+:root { color-scheme: light dark; --bg:#f5f6f8; --card:#fff; --text:#16202c; --muted:#5a6675; --line:#d9dee5; --accent:#0a66c2; --ok:#137a3d; --bad:#b3261e; --warn:#8a5300 }
+@media (prefers-color-scheme: dark) { :root { --bg:#0f1419; --card:#1a2129; --text:#e8ecf1; --muted:#9aa7b5; --line:#303a45; --accent:#5aa9f5; --ok:#4cc47c; --bad:#ff8a80; --warn:#f0b45a } }
 * { box-sizing: border-box }
-body { margin:0; background:var(--bg); color:var(--text); font:16px/1.5 system-ui, sans-serif }
-main { max-width:40rem; margin:0 auto; padding:1.5rem 1rem 3rem }
-h1 { font-size:1.4rem; margin:0 0 1rem }
-h2 { font-size:1rem; margin:0 0 .5rem }
-section { background:var(--card); border:1px solid var(--line); border-radius:.6rem; padding:1rem; margin-bottom:1rem }
-p { margin:.25rem 0 .75rem; color:var(--muted) }
-button { font:inherit; min-height:2.75rem; padding:0 1rem; margin:0 .4rem .4rem 0; border:1px solid var(--line); border-radius:.4rem; background:transparent; color:var(--text); cursor:pointer }
-button.main { background:var(--accent); border-color:var(--accent); color:var(--card); font-weight:600 }
+body { margin:0; background:var(--bg); color:var(--text); font:16px/1.45 system-ui, sans-serif }
+header { display:flex; flex-wrap:wrap; align-items:center; gap:.25rem 1rem; padding:.55rem 1.25rem; background:var(--card); border-bottom:1px solid var(--line) }
+h1 { font-size:1.2rem; margin:0; flex:1 }
+h2 { font-size:1rem; margin:0 0 .4rem }
+#link::before { content:""; display:inline-block; width:.65rem; height:.65rem; margin-right:.45rem; border-radius:50%; background:currentColor }
+main { display:grid; gap:.8rem; padding:.8rem 1.25rem; max-width:80rem; margin:0 auto }
+.column { display:grid; gap:.8rem; align-content:start; min-width:0 }
+section { background:var(--card); border:1px solid var(--line); border-radius:.6rem; padding:.7rem 1rem .8rem; min-width:0 }
+p { margin:0; color:var(--muted) }
+button, select, .pick { font:inherit; min-height:2.75rem; padding:0 .9rem; border:1px solid var(--line); border-radius:.4rem; background:transparent; color:var(--text); cursor:pointer }
+select { background:var(--card); min-width:0 }
+button.main { width:100%; min-height:3.25rem; font-size:1.1rem; font-weight:600; background:var(--accent); border-color:var(--accent); color:var(--card) }
 button.danger { color:var(--bad) }
-button:disabled { opacity:.45; cursor:default }
-:focus-visible { outline:3px solid var(--accent); outline-offset:2px }
-select { font:inherit; color:inherit; background:var(--card); min-height:2.75rem; padding:0 .5rem; border:1px solid var(--line); border-radius:.4rem }
-label { display:block; margin-bottom:.75rem }
-input[type=file] { font:inherit; color:inherit; max-width:100%; margin-bottom:.75rem; display:block }
+button:disabled, select:disabled, .off { opacity:.45; cursor:default }
+:focus-visible, .pick:focus-within { outline:3px solid var(--accent); outline-offset:2px }
+.pick { display:flex; align-items:center; justify-content:center; text-align:center; min-height:3.25rem; border-style:dashed; border-width:2px; margin-bottom:.6rem }
+.pick.over { border-color:var(--accent); background:var(--bg) }
+.hidden-input { position:absolute; opacity:0; width:1px; height:1px }
+#image { min-height:2.9em; overflow-wrap:anywhere }
+fieldset { border:0; margin:0 0 .5rem; padding:0; display:grid; grid-template-columns:3.6rem repeat(3, 1fr); gap:.4rem; align-items:center }
+fieldset label { position:relative; cursor:pointer }
+fieldset label span { display:grid; place-items:center; min-height:2.75rem; border:1px solid var(--line); border-radius:.4rem }
+fieldset input { position:absolute; inset:0; opacity:0; margin:0; width:100%; height:100%; cursor:inherit }
+fieldset input:checked + span { border-color:var(--accent); box-shadow:inset 0 0 0 1px var(--accent); color:var(--accent); font-weight:600 }
+fieldset input:focus-visible + span { outline:3px solid var(--accent); outline-offset:2px }
+#used { min-height:2.9em }
+.buttons { display:grid; grid-template-columns:1fr 1fr; gap:.5rem; margin-top:.5rem }
+#others { display:grid; grid-template-columns:1fr auto; gap:.5rem; margin-top:.5rem }
+#others[hidden] { display:none }
+ol { list-style:none; display:grid; grid-auto-flow:column; grid-auto-columns:1fr; gap:.5rem; margin:0 0 1rem; padding:0 }
+li { border-top:4px solid var(--line); padding-top:.4rem; color:var(--muted); min-width:0; font-size:.95rem }
+li small { display:block; min-height:1.45em; font-size:.85rem }
+li.now { border-color:var(--accent); color:var(--text) } li.ok { border-color:var(--ok); color:var(--text) } li.bad { border-color:var(--bad); color:var(--text) }
+li.ok small { color:var(--ok) } li.bad small { color:var(--bad) }
+.line { display:flex; gap:1rem; align-items:start; justify-content:space-between }
+#result { font-weight:600; font-size:1.1rem; min-height:3em; flex:1; overflow-wrap:anywhere }
+#time { font-variant-numeric:tabular-nums; color:var(--muted) }
 progress { width:100%; height:.75rem; accent-color:var(--accent) }
-#result { font-weight:600; min-height:1.5rem }
-.ok { color:var(--ok) } .bad { color:var(--bad) }
-pre { margin:0; max-height:22rem; overflow:auto; font:.8rem/1.45 ui-monospace, monospace; white-space:pre-wrap; overflow-wrap:anywhere }
-code { font-family:ui-monospace, monospace }
+.ok { color:var(--ok) } .bad { color:var(--bad) } .warn { color:var(--warn) }
+#log { margin:0; height:20rem; overflow:auto; font:.8rem/1.45 ui-monospace, Consolas, monospace; white-space:pre-wrap; overflow-wrap:anywhere }
+#log:empty::before { content:"Bir işlem çalışınca kartın çıktısı burada görünür."; color:var(--muted) }
+.output .line { align-items:center; margin-bottom:.5rem } .output h2 { margin:0 }
+.output button, #cancel { min-height:2.25rem; font-size:.9rem }
+#cancel { visibility:hidden } #cancel.shown { visibility:visible }
+@media (max-width:32rem) {
+  main { padding:.8rem }
+  ol { grid-auto-flow:row; grid-template-columns:1fr 1fr }
+  #state .line { flex-wrap:wrap; align-items:center } #result { flex:1 0 100% }
+}
+@media (min-width:56rem) {
+  main { grid-template-columns:24rem 1fr }
+  .right { grid-template-rows:auto 1fr }
+}
+@media (min-width:56rem) and (min-height:46rem) {
+  body { height:100dvh; display:grid; grid-template-rows:auto minmax(0, 1fr) }
+  main { width:100%; min-height:0 } .column { min-height:0 } .left { overflow-y:auto } .right { align-content:stretch }
+  .output { display:flex; flex-direction:column; min-height:0 } #log { height:auto; flex:1; min-height:0 }
+}
 </style>
 </head>
 <body>
+<header>
+<h1>WJTAG</h1>
+<span id="link" role="status">Bağlanıyor</span>
+<span id="address"></span>
+</header>
 <main>
-<h1>WJTAG kablosuz programlayıcı</h1>
-
-<section>
-<h2>1. Bağlantıyı dene</h2>
-<p>FPGA'nın kimliğini okur, hiçbir şey yazmaz. Dosya gerekmez.</p>
-<label>JTAG hızı
-<select id="speed">
-<option value="0:500">GPIO, 500 kHz (uzun kablo)</option>
-<option value="0:2000">GPIO, 2 MHz (varsayılan)</option>
-<option value="1:5000">SPI, 5 MHz</option>
-<option value="1:10000">SPI, 10 MHz</option>
-<option value="1:20000">SPI, 20 MHz</option>
-</select></label>
-<button data-action="identify">FPGA'yı bul</button>
-</section>
-
-<section>
-<h2>2. Dosyayı yükle</h2>
+<div class="column left">
+<section id="drop">
+<h2>Dosya</h2>
+<label class="pick" id="pick"><input type="file" id="file" class="hidden-input" accept=".dat,.stp,.stapl,.jam,.svf"><span>Dosya seç veya buraya bırak</span></label>
 <p id="image">Durum okunuyor…</p>
-<input type="file" id="file" accept=".dat,.stp,.stapl,.jam,.svf" aria-label="Programlama dosyası: DAT, STAPL veya SVF">
-<button id="upload" class="main">Karta yükle</button>
 </section>
 
 <section>
-<h2>3. Çalıştır</h2>
-<p id="hint">Önce bir dosya yükle.</p>
-<div id="actions"></div>
+<h2>İşlem</h2>
+<button class="main" data-command="main">Programla ve doğrula</button>
+<div class="buttons">
+<button data-command="identify">FPGA'yı bul</button>
+<button data-command="verify">Doğrula</button>
+<button data-command="info">Ayrıntılı bilgi</button>
+<button data-command="erase" class="danger">Sil</button>
+</div>
+<div id="others" hidden><select id="other" aria-label="Dosyadaki diğer işlemler"></select><button data-command="other">Çalıştır</button></div>
 </section>
 
 <section>
-<h2>Durum</h2>
-<div id="result" role="status"></div>
+<h2>JTAG hızı</h2>
+<fieldset id="speed"><legend class="hidden-input">JTAG hızı</legend>
+<b>SPI</b>
+<label><input type="radio" name="speed" value="1:5000" checked><span>5 MHz</span></label>
+<label><input type="radio" name="speed" value="1:10000"><span>10 MHz</span></label>
+<label><input type="radio" name="speed" value="1:20000"><span>20 MHz</span></label>
+<b>GPIO</b>
+<label><input type="radio" name="speed" value="0:2000"><span>2 MHz</span></label>
+<label><input type="radio" name="speed" value="0:500"><span>500 kHz</span></label>
+</fieldset>
+<p id="used"></p>
+</section>
+</div>
+
+<div class="column right">
+<section id="state">
+<ol id="stages"></ol>
+<div class="line"><div id="result" role="status"></div><span id="time"></span><button id="cancel" class="danger">Durdur</button></div>
 <progress id="bar" max="100" value="0" aria-label="İlerleme"></progress>
-<button id="cancel" class="danger" hidden>Durdur</button>
-<pre id="log" tabindex="0" aria-label="Program çıktısı"></pre>
 </section>
+<section class="output">
+<div class="line"><h2>Kartın çıktısı</h2><button id="copy">Kopyala</button></div>
+<pre id="log" tabindex="0" aria-label="Kartın çıktısı"></pre>
+</section>
+</div>
 </main>
 
 <script>
 const $ = id => document.getElementById(id);
-const names = {identify:'FPGA aranıyor', device_info:'Bilgi okunuyor', program:'Programlanıyor', verify:'Doğrulanıyor', erase:'Siliniyor', play:'Çalışıyor', stream:'Çalışıyor'};
-const kinds = {dat:'DAT', stapl:'STAPL', svf:'SVF'};
-const DAT_ACTIONS = [
-  {label:'Programla', action:'program', style:'main', ask:'FPGA şimdi programlansın mı? İçindeki tasarım değişecek.'},
-  {label:'Doğrula', action:'verify'},
-  {label:'Ayrıntılı bilgi', action:'device_info'},
-  {label:'Sil', action:'erase', style:'danger', ask:'FPGA içindeki tasarım silinsin mi?'}];
+const NAMES = {identify:'FPGA aranıyor', device_info:'Bilgi okunuyor', program:'FPGA programlanıyor', verify:'Doğrulanıyor', erase:'Siliniyor', play:'Çalışıyor', stream:'Çalışıyor'};
+const DONE = {program:'FPGA programlandı.', verify:'Doğrulandı: FPGA, karttaki dosyayla aynı.', erase:'FPGA silindi.', info:'Bilgi okundu: kartın çıktısında.', device_info:'Bilgi okundu: kartın çıktısında.'};
+const RAN = 'Başarılı: dosya sonuna kadar çalıştı.';
+const KINDS = {dat:'DAT', stapl:'STAPL', svf:'SVF'};
 const worker = new Worker('/loader.js');
-let status = null, info = null, working = null, logLength = 0, message = null, streamFile = null, shown = '';
 
-function show(text, kind) { const r = $('result'); r.textContent = text; r.className = kind || ''; }
+let status = null, info = null;     // Last answers of the board.
+let offline = false;
+let working = null;                 // Upload, or a streamed SVF file.
+let streamFile = null;              // SVF that does not fit on the board.
+let fileName = '';                  // Known only if loaded from this page.
+let plan = [], goal = '';           // Steps still to run, and what to say after the last.
+let current = null;                 // Step that this page started.
+let starting = false, epoch = 0;    // An answer from before a start is out of date.
+let settledRun = -1, logRun = -1, logLength = 0;
+let message = null, stages = {}, fpga = '';
+
 const megabytes = n => (n / 1048576).toLocaleString('tr', {maximumFractionDigits: 1}) + ' MB';
+const speedText = s => `${s.spi ? 'SPI' : 'GPIO'}, ${s.khz >= 1000 ? (s.khz / 1000).toLocaleString('tr') + ' MHz' : s.khz + ' kHz'}`;
+const chosen = () => { const [spi, khz] = document.querySelector('[name=speed]:checked').value.split(':'); return {spi: spi === '1', khz: +khz}; };
+const say = (text, kind) => { message = {text, kind}; };
+const isBusy = () => !status || offline || !!working || starting || !!current || plan.length > 0 || status.state !== 'idle';
 
-function actions() {
-  if (streamFile) return [{label:'Gönder ve çalıştır', action:'stream', style:'main', ask:`${streamFile.name} çalıştırılsın mı? FPGA'daki tasarım değişebilir. Bitene kadar bu sayfayı kapatma.`}];
-  if (!status || status.file.kind === 'none') return [];
-  if (status.file.kind === 'dat') return DAT_ACTIONS;
-  if (!info) return [];
-  if (info.kind === 'svf') return [{label:'Çalıştır', action:'play', style:'main', ask:`${info.name} çalıştırılsın mı? FPGA'daki tasarım değişebilir.`}];
-  return info.actions.map((a, i) => {
-    const harmless = /^(READ|DEVICE_INFO|VERIFY|CHECK)/.test(a.name);
-    return {label:a.name, action:'play', entry:i, title:a.text, style:a.name === 'PROGRAM' ? 'main' : /ERASE/.test(a.name) ? 'danger' : '',
-      ask: harmless ? '' : `${a.name} işlemi çalıştırılsın mı? FPGA'daki tasarım değişebilir.`};
-  });
+// --- What the buttons do. They are the same for every kind of file. ---------
+
+function kind() { return streamFile ? 'stream' : status ? status.file.kind : 'none'; }
+
+function stapl(name) {
+  const i = info && info.actions ? info.actions.findIndex(a => a.name === name) : -1;
+  return i < 0 ? null : {action:'play', entry:i, name};
 }
 
+function command(name) {
+  const k = kind(), dat = k === 'dat', file = streamFile ? streamFile.name : fileName || 'Karttaki dosya';
+  const own = {verify:'VERIFY', info:'DEVICE_INFO', erase:'ERASE'}[name];
+  let step = null;
+  if (name === 'identify') return {steps:[{action:'identify', stage:'identify'}]};
+  if (name === 'main') {
+    const ask = `${file} FPGA'ya yazılsın mı?\n\nFPGA'daki tasarım değişecek. Bitene kadar iki kartın da beslemesini kesme.`;
+    if (dat) return {ask, goal:'Başarılı: FPGA programlandı ve doğrulandı.',
+      steps:[{action:'identify', stage:'identify'}, {action:'program', stage:'program'}, {action:'verify', stage:'verify'}]};
+    if (k === 'stapl' && stapl('PROGRAM')) {
+      const verify = stapl('VERIFY');
+      return {ask, goal: verify ? 'Başarılı: FPGA programlandı ve doğrulandı.' : 'Başarılı: FPGA programlandı.',
+        steps:[{...stapl('PROGRAM'), stage:'program'}, ...(verify ? [{...verify, stage:'verify'}] : [])]};
+    }
+    if (k === 'svf') return {goal:RAN, steps:[{action:'play', entry:0, stage:'program'}], ask:`${file} çalıştırılsın mı?\n\nFPGA'daki tasarım değişebilir.`};
+    if (k === 'stream') return {goal:RAN, steps:[{action:'stream', stage:'program'}], ask:`${file} çalıştırılsın mı?\n\nFPGA'daki tasarım değişebilir. Bitene kadar bu sayfayı kapatma.`};
+    return null;
+  }
+  if (name === 'other') {
+    const a = k === 'stapl' && stapl($('other').value);
+    return a ? {steps:[a], ask: /^(READ|VERIFY|CHECK)/.test(a.name) ? '' : `${a.name} işlemi çalıştırılsın mı?\n\nFPGA'daki tasarım değişebilir.`} : null;
+  }
+  if (dat) step = {action: name === 'info' ? 'device_info' : name};
+  else if (k === 'stapl') step = stapl(own);
+  if (!step) return null;
+  step.stage = name;
+  return {steps:[step], ask: name === 'erase' ? 'FPGA\'daki tasarım silinsin mi?' : ''};
+}
+
+function stageList() {
+  const k = kind();
+  if (k === 'svf' || k === 'stream') return [['file', 'Dosya'], ['program', 'Çalıştırma']];
+  if (k === 'stapl') return [['file', 'Dosya'], ['program', 'Programlama'], ...(stapl('VERIFY') ? [['verify', 'Doğrulama']] : [])];
+  return [['file', 'Dosya'], ['identify', 'FPGA'], ['program', 'Programlama'], ['verify', 'Doğrulama']];
+}
+
+// --- Drawing ------------------------------------------------------------------
+
 function describe() {
-  if (streamFile) return `${streamFile.name} (${megabytes(streamFile.size)}) karta sığmıyor. Çalışırken bilgisayardan gönderilecek: Wi-Fi uzun süre koparsa işlem yarıda kalır.`;
+  if (streamFile) return `${streamFile.name} (${megabytes(streamFile.size)}) karta sığmıyor. Çalışırken bilgisayardan gönderilecek.`;
   const f = status.file;
-  if (status.state === 'uploading') return 'Dosya yükleniyor…';
-  if (f.kind === 'none') return `Kartta dosya yok. DAT, STAPL (.stp) veya SVF seç. MPF300 için DAT öneriliyor. En fazla ${megabytes(f.max)}.`;
-  if (f.kind === 'dat') return `Kartta hazır: DAT, ${megabytes(f.size)}, IDCODE ${f.idcode}`;
-  const extra = info ? [info.name, info.device, info.design && `tasarım ${info.design}`, info.date, info.idcode && `IDCODE ${info.idcode}`].filter(Boolean).join(', ') : '';
-  return `Kartta hazır: ${kinds[f.kind]}, ${extra || megabytes(f.size)}`;
+  if (f.kind === 'none') return `Kartta dosya yok. MPF300 için Libero'dan DAT al. STAPL ve SVF de açılır.`;
+  const about = f.kind === 'dat' ? [megabytes(f.size), `IDCODE ${f.idcode}`]
+    : info ? [info.device, info.design && `tasarım ${info.design}`, info.date, info.idcode && `IDCODE ${info.idcode}`] : [megabytes(f.size)];
+  return `Kartta: ${[fileName || info && info.name, KINDS[f.kind], ...about].filter(Boolean).join(', ')}`;
+}
+
+function setText(e, text, kind = '') {
+  if (e.textContent !== text) e.textContent = text;   // Else screen readers repeat it.
+  if (e.className !== kind) e.className = kind;
 }
 
 function render() {
-  const s = status, busy = !!working || !s || s.state !== 'idle';
-  if (s) {
-    const list = actions(), key = JSON.stringify(list);
-    if (key !== shown) {
-      shown = key;
-      $('actions').replaceChildren(...list.map(a => {
-        const b = document.createElement('button');
-        b.textContent = a.label;
-        b.className = a.style || '';
-        b.title = a.title || '';
-        b.dataset.action = a.action;
-        b.onclick = () => run(a);
-        return b;
-      }));
-    }
-    $('hint').textContent = !list.length ? 'Önce bir dosya yükle.' : info && info.skipped && s.file.kind === 'stapl' && !streamFile
-      ? `Beslemeyi kesme. Dosyadaki ${info.skipped} ZEROIZE işlemi güvenlik için çıkarıldı.` : 'Çalışırken kartın ve FPGA\'nın beslemesini kesme.';
-    $('image').textContent = working && working.upload ? 'Dosya yükleniyor…' : describe();
+  const s = status, busy = isBusy();
+  setText($('link'), offline ? 'Karta ulaşılamıyor' : s ? 'Bağlı' : 'Bağlanıyor', offline ? 'bad' : s ? 'ok' : '');
+  for (const b of document.querySelectorAll('[data-command]')) b.disabled = busy || !command(b.dataset.command);
+  for (const e of document.querySelectorAll('#file, #speed input, #other')) e.disabled = busy;
+  $('pick').classList.toggle('off', busy); $('speed').classList.toggle('off', busy);
+  if (!s) return;
+
+  const k = kind(), running = s.state === 'running';
+  $('image').textContent = working && working.upload ? `${working.name} karta yükleniyor…` : describe();
+  document.querySelector('[data-command=main]').textContent = k === 'svf' ? 'Çalıştır' : k === 'stream' ? 'Gönder ve çalıştır'
+    : k === 'stapl' && !stapl('VERIFY') ? 'Programla' : 'Programla ve doğrula';
+
+  const rest = k === 'stapl' && info && info.actions ? info.actions.filter(a => !['PROGRAM', 'VERIFY', 'DEVICE_INFO', 'ERASE'].includes(a.name)) : [];
+  const key = rest.map(a => a.name).join();
+  if ($('others').dataset.key !== key) {
+    $('others').dataset.key = key;
+    $('other').replaceChildren(...rest.map(a => new Option(a.name)));
+    $('others').hidden = !rest.length;
   }
-  for (const b of document.querySelectorAll('button[data-action]')) b.disabled = busy;
-  for (const id of ['upload', 'file', 'speed']) $(id).disabled = busy;
-  $('cancel').hidden = !(s && s.state === 'running' && (s.action === 'play' || s.action === 'stream'));
-  if (!s || (working && working.upload)) return;
-  $('bar').value = s.state === 'idle' && !s.result ? 0 : s.percent;
-  if (s.state === 'running') show(`${names[s.action]}… %${s.percent}`);
-  else if (s.state === 'uploading') show(`Dosya yükleniyor… %${s.percent}`);
-  else if (message) show(message.text, message.kind);
-  else if (s.result) {
-    const r = s.result, ok = r.error === 0, player = s.action === 'play' || s.action === 'stream';
-    let text = ok && s.action === 'identify' ? `FPGA bulundu: IDCODE ${r.idcode}` : r.text;
-    if (!ok) text += ` (kod ${r.error}${r.detail ? ', ' + r.detail : ''})`;
-    if (!ok && r.text === 'FPGA bulunamadı') text += `. Kabloları, FPGA beslemesini ve TRSTB hattını kontrol et; okunan değer ${r.idcode}.`;
-    if (!ok && player) text += '. Ayrıntı aşağıdaki çıktıda.';
-    show(text, ok ? 'ok' : 'bad');
+
+  // Which step the board is in
+  const now = working && working.upload ? 'file' : current ? current.stage : running && ['identify', 'program', 'verify'].includes(s.action) ? s.action : '';
+  const list = stageList().map(([id, name]) => {
+    const state = id === now ? 'now' : id === 'file' ? (k === 'none' ? '' : 'ok') : stages[id] || '';
+    const note = id === 'file' ? {now:'yükleniyor', ok: k === 'stream' ? 'bilgisayarda' : 'kartta'}[state]
+      : id === 'identify' && state === 'ok' ? fpga : {now:'sürüyor', ok:'tamam', bad:'hata'}[state];
+    return [name, state, note || 'bekliyor'];
+  });
+  if ($('stages').dataset.key !== JSON.stringify(list)) {
+    $('stages').dataset.key = JSON.stringify(list);
+    $('stages').replaceChildren(...list.map(([name, state, note]) => {
+      const li = document.createElement('li'), small = document.createElement('small');
+      li.className = state; small.textContent = note; li.append(name, small);
+      return li;
+    }));
   }
+
+  // The speed that was really used
+  const asked = current ? current.speed : lastSpeed, u = s.speed;
+  if (!u.khz) setText($('used'), 'Kart, SPI\'yı her işlemden önce sınar. Hata görürse yavaşlar.');
+  else if (asked && asked.spi && !u.spi) setText($('used'), `SPI bu bağlantıda hata verdi, ${speedText(u)} kullanıldı. Kabloları kısalt, GND'yi kontrol et.`, 'warn');
+  else if (asked && u.khz < asked.khz) setText($('used'), `${speedText(asked)} hata verdi, ${speedText(u)} kullanıldı.`, 'warn');
+  else setText($('used'), `Son işlemde kullanılan: ${speedText(u)}`);
+
+  $('cancel').classList.toggle('shown', running && (s.action === 'play' || s.action === 'stream'));
+  $('time').textContent = current && current.since ? elapsed(current.since) : '';
+  if (working && working.upload) return;      // Has its own progress.
+  let text = '', look = '', percent = 0;
+  const r = s.result;
+  if (running) { percent = s.percent; text = `${NAMES[s.action]}… %${percent}`; }
+  else if (starting || plan.length) text = 'Başlıyor…';
+  else if (s.state === 'uploading') { percent = s.percent; text = `Başka bir sayfadan dosya yükleniyor… %${percent}`; }
+  else if (message) { text = message.text; look = message.kind; percent = look === 'ok' ? 100 : 0; }
+  else if (r) {
+    const ok = r.error === 0;
+    text = !ok ? `${r.text} (kod ${r.error}${r.detail ? ', ' + r.detail : ''})` : s.action === 'identify' ? `FPGA bulundu: IDCODE ${r.idcode}` : DONE[s.action] || r.text;
+    if (!ok && r.text === 'FPGA bulunamadı') text += `. Okunan değer ${r.idcode}. Kabloları, FPGA beslemesini ve TRST hattını kontrol et.`;
+    else if (!ok) text += '. Ayrıntı kartın çıktısında.';
+    look = ok ? 'ok' : 'bad'; percent = s.percent;
+  } else text = k === 'none' ? 'Başlamak için bir dosya seç.' : 'Hazır.';
+  if (offline) { text = 'Karta ulaşılamıyor. Wi-Fi bağlantısını kontrol et.' + (current && current.action !== 'stream' ? ' Başlamış işlem kartta sürer: ekranına bak.' : ''); look = 'bad'; }
+  setText($('result'), text, look);
+  $('bar').value = percent;
+  document.title = running ? `%${percent} WJTAG` : 'WJTAG';
 }
+
+function elapsed(since) {
+  const t = Math.floor((Date.now() - since) / 1000);
+  return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`;
+}
+
+// --- Talking to the board -----------------------------------------------------
 
 // A request that hangs must not stop the page.
 const get = url => fetch(url, {signal: AbortSignal.timeout(5000)});
 const post = url => fetch(url, {method:'POST', headers:{'X-JTAG':'1'}, signal: AbortSignal.timeout(8000)});
+async function cancel() {
+  for (let i = 0; i < 4; i++)
+    try { if ((await post('/api/cancel')).ok) return; } catch (e) {}
+}
+let reading = null, lastSpeed = null;
 
-async function refresh() {
+function refresh() { return reading = reading || read().finally(() => { reading = null; }); }
+
+async function read() {
+  const e = epoch, old = () => e !== epoch || starting;
   try {
     const s = await (await get('/api/status')).json();
-    const running = s.state === 'running' || (status && status.state === 'running');
+    if (old()) return;
     const changed = !status || status.file.kind !== s.file.kind || status.file.size !== s.file.size;
     if (s.file.kind !== 'stapl' && s.file.kind !== 'svf') info = null;
-    else if (changed || !info) info = await (await get('/api/info')).json();
-    status = s;
-    if (running || logLength === 0) {
+    else if (s.state !== 'uploading' && (changed || !info)) {
+      const i = await (await get('/api/info')).json();
+      if (old()) return;
+      info = i;
+    }
+    if (s.run !== logRun) {
+      logRun = s.run; logLength = 0;
+      if (!current || current.first) clearLog();
+      else $('log').append('\n');
+    }
+    if (s.state === 'running' || s.run !== settledRun) {
       const text = await (await get('/api/log?from=' + logLength)).text();
+      if (old()) return;
       if (text) { $('log').append(text); logLength += new TextEncoder().encode(text).length; $('log').scrollTop = 1e9; }
     }
-    render();
-  } catch (e) {
-    if (!working) show('Karta ulaşılamıyor. Wi-Fi bağlantısını kontrol et.', 'bad');
+    status = s; offline = false;
+    settle(s);
+  } catch (err) {
+    if (old()) return;
+    offline = !(working && working.upload);     // The board is busy with the file.
   }
+  render();
 }
 
-function clearLog() { logLength = 0; $('log').textContent = ''; }
+function clearLog() { $('log').textContent = ''; }
 
-async function run(a) {
-  if (a.ask && !confirm(a.ask)) return;
-  const [spi, khz] = $('speed').value.split(':');
-  message = null;
-  clearLog();
+// Looks at a finished step and starts the next one.
+function settle(s) {
+  if (s.state === 'running' && current && current.run === undefined) current.run = s.run;
+  if (s.state !== 'idle' || (!current && s.run === settledRun)) return;
+  const c = current, r = s.result;
+  if (!c && settledRun >= 0) message = null;  // Another page ran something.
+  settledRun = s.run;
+  current = null;
+  if (c) sessionStorage.removeItem('verify');
+  if (c && (!r || c.action !== s.action || (c.run !== undefined && c.run !== s.run))) {
+    plan = [];
+    say(r ? 'Karta başka bir sayfadan komut verildi. Sonuç için kartın ekranına bak.' : /^(identify|verify|info)$/.test(c.stage) ? 'Kart yeniden başladı. İşlemi yinele.' : 'Kart yeniden başladı, işlem yarıda kaldı. FPGA\'yı yeniden programla.', 'bad');
+    return;
+  }
+  if (!r) return;
+  const ok = r.error === 0, stage = c ? c.stage : s.action === 'play' || s.action === 'stream' ? '' : s.action;
+  if (stage) stages[stage] = ok ? 'ok' : 'bad';
+  if (s.action === 'identify') fpga = ok ? r.idcode : '';
+  else if (ok && Number('0x' + r.idcode)) { fpga = r.idcode; stages.identify = 'ok'; }
+  if (stage === 'erase' && ok) stages.program = stages.verify = '';
+  if (!ok) { plan = []; return; }
+  // The first digit is the revision of the chip.
+  if (plan.length && s.action === 'identify' && r.idcode.slice(1) !== s.file.idcode.slice(1)) {
+    plan = []; stages.identify = 'bad';
+    say(`Dosya başka bir FPGA için: dosyada ${s.file.idcode}, bağlı olan ${r.idcode}. FPGA'ya bir şey yazılmadı.`, 'bad');
+  } else if (plan.length) start(plan.shift());
+  else if (c && (goal || DONE[stage])) say(goal || DONE[stage], 'ok');
+}
+
+async function start(step) {
+  const speed = chosen();
+  starting = true; epoch++; message = null;
+  if (step.stage === 'program') stages.program = stages.verify = '';
+  else if (step.stage) stages[step.stage] = '';
+  render();
   try {
-    const r = await post(`/api/run?action=${a.action}&entry=${a.entry || 0}&spi=${spi}&khz=${khz}`);
-    if (!r.ok) message = {text: await r.text(), kind:'bad'};
-    else if (a.action === 'stream') { working = {stream:true}; worker.postMessage({stream: streamFile}); }
-  } catch (e) { message = {text:'Karta ulaşılamıyor.', kind:'bad'}; }
+    const r = await post(`/api/run?action=${step.action}&entry=${step.entry || 0}&spi=${speed.spi ? 1 : 0}&khz=${speed.khz}`);
+    if (!r.ok) throw new Error(await r.text());
+    current = {...step, speed, since: Date.now()};
+    lastSpeed = speed;
+    // After a reload, only the harmless rest of the plan goes on.
+    if (step.action === 'program' && plan.length) sessionStorage.setItem('verify', '1');
+    if (step.action === 'stream') { working = {stream:true}; worker.postMessage({stream: streamFile}); }
+  } catch (err) {
+    plan = [];
+    say(err.name === 'Error' ? err.message : 'Karta ulaşılamıyor.', 'bad');
+  }
+  starting = false; epoch++;
+  render();
+  if (reading) await reading;
   refresh();
 }
 
-function fail(text) { working = null; message = {text, kind:'bad'}; render(); }
+function run(name) {
+  const c = command(name);
+  if (isBusy() || !c || (c.ask && !confirm(c.ask))) return;
+  goal = c.goal || '';
+  plan = c.steps.slice(1);
+  start({...c.steps[0], first:true});
+  if (innerWidth < 896) $('state').scrollIntoView({behavior:'smooth', block:'start'});
+}
 
-function upload() {
-  const f = $('file').files[0];
-  if (!f) return fail('Önce bir dosya seç.');
+// --- Loading a file. Only writes to the board, not to the FPGA. ----------------
+
+function fail(text) { working = null; say(text, 'bad'); render(); }
+
+function upload(f) {
+  if (!f || isBusy()) return;
   const max = status.file.max;
-  streamFile = null; message = null; working = {upload:true, name:f.name};
+  streamFile = null; message = null; stages = {}; fileName = '';
+  if (!/\.(dat|stp|stapl|jam|svf)$/i.test(f.name)) return fail('Bu dosya türü tanınmıyor: .dat, .stp, .stapl, .jam veya .svf seç.');
+  working = {upload:true, name:f.name, file:f};
   clearLog(); $('bar').value = 0; render();
   if (/\.dat$/i.test(f.name)) return f.size > max ? fail('Dosya karta sığmıyor.') : send(f);
-  if (!/\.(stp|stapl|jam|svf)$/i.test(f.name)) return fail('Bu dosya türü tanınmıyor: .dat, .stp, .stapl, .jam veya .svf seç.');
-  show('Dosya çözümleniyor…');
-  working.file = f;
+  setText($('result'), 'Dosya çözümleniyor…');
   worker.postMessage({compile: f, limit: max});
 }
 
@@ -201,17 +409,18 @@ function send(body) {
   const x = new XMLHttpRequest(), name = working.name;
   x.open('POST', '/api/image');
   x.setRequestHeader('X-JTAG', '1');
-  show('Dosya yükleniyor…');
+  setText($('result'), 'Dosya yükleniyor…');
   x.upload.onprogress = e => {
     const p = Math.floor(e.loaded * 100 / e.total);
     $('bar').value = p;
-    show(p < 100 ? `Dosya yükleniyor… %${p}` : 'Dosya kontrol ediliyor…');
+    setText($('result'), p < 100 ? `Dosya yükleniyor… %${p}` : 'Dosya kontrol ediliyor…');
   };
   x.onloadend = () => {
-    working = null; info = null; status = null;
-    message = x.status === 200 ? {text:`${name} karta yüklendi.`, kind:'ok'}
-      : {text: x.responseText || 'Yükleme yarıda kaldı.', kind:'bad'};
-    refresh();
+    const ok = x.status === 200;
+    epoch++; working = null; info = null;
+    if (ok) fileName = name;
+    say(ok ? `${name} karta yüklendi. FPGA'ya henüz bir şey yazılmadı.` : x.responseText || 'Yükleme yarıda kaldı.', ok ? 'ok' : 'bad');
+    (reading || Promise.resolve()).then(refresh);
   };
   x.send(body);
 }
@@ -219,23 +428,48 @@ function send(body) {
 worker.onmessage = e => {
   const m = e.data;
   if (m.sent) { working = null; refresh(); }
-  else if (m.error && working && working.stream) { working = null; message = {text:m.error, kind:'bad'}; post('/api/cancel').catch(() => {}); refresh(); }
+  else if (m.error && working && working.stream) { fail(m.error); cancel(); }
   else if (m.error) fail(m.error);
   else if (m.tooLarge) {
-    if (/\.svf$/i.test(working.file.name)) { streamFile = working.file; working = null; message = {text:'Dosya çalıştırılmaya hazır.', kind:'ok'}; render(); }
+    if (/\.svf$/i.test(working.name)) { streamFile = working.file; working = null; say('Dosya çalıştırılmaya hazır.', 'ok'); render(); }
     else fail('Dosya karta sığmıyor.');
   } else if (m.data) send(m.data);
 };
 worker.onerror = () => fail('Dosya çözümleyici çalışmadı. Güncel bir Chrome, Edge veya Firefox kullan.');
+
+// --- Events -------------------------------------------------------------------
+
+for (const b of document.querySelectorAll('[data-command]')) b.onclick = () => run(b.dataset.command);
+$('file').onchange = () => { const f = $('file').files[0]; $('file').value = ''; upload(f); };  // The same file can be picked again.
+addEventListener('dragover', e => { e.preventDefault(); $('pick').classList.toggle('over', !isBusy()); });
+addEventListener('dragleave', e => { if (!e.relatedTarget) $('pick').classList.remove('over'); });
+addEventListener('drop', e => { e.preventDefault(); $('pick').classList.remove('over'); upload(e.dataTransfer.files[0]); });
+$('cancel').onclick = () => {
+  if (!confirm('İşlem durdurulsun mu?\n\nYarıda kalan programlama FPGA\'yı boş bırakabilir.')) return;
+  plan = []; worker.postMessage({stop:true}); cancel();
+};
+$('copy').onclick = async () => {
+  const text = `${$('result').textContent}\n${$('used').textContent}\n\n${$('log').textContent}`;
+  try { await navigator.clipboard.writeText(text); }
+  catch (e) {                                   // Not offered without HTTPS.
+    const t = document.createElement('textarea');
+    t.value = text; document.body.append(t); t.select(); document.execCommand('copy'); t.remove();
+  }
+  $('copy').textContent = 'Kopyalandı';
+  setTimeout(() => { $('copy').textContent = 'Kopyala'; }, 2000);
+};
 addEventListener('beforeunload', e => { if (working) e.preventDefault(); });
 
-document.querySelector('[data-action=identify]').onclick = () => run({action:'identify'});
-$('upload').onclick = upload;
-$('cancel').onclick = () => { if (confirm('İşlem durdurulsun mu? Yarıda kalan programlama FPGA\'yı boş bırakabilir.')) { worker.postMessage({stop:true}); post('/api/cancel').catch(() => {}); } };
-try { $('speed').value = localStorage.speed || '0:2000'; } catch (e) { $('speed').value = '0:2000'; }
-$('speed').onchange = () => { try { localStorage.speed = $('speed').value; } catch (e) {} };
+$('address').textContent = location.host;
+try { const r = document.querySelector(`[name=speed][value="${localStorage.hiz}"]`); if (r) r.checked = true; } catch (e) {}
+$('speed').onchange = () => { lastSpeed = null; try { localStorage.hiz = document.querySelector('[name=speed]:checked').value; } catch (e) {} render(); };
+if (sessionStorage.getItem('verify')) {
+  current = {action:'program', stage:'program', first:true, speed: chosen()};
+  plan = [{action:'verify', stage:'verify'}];
+  goal = 'Başarılı: FPGA programlandı ve doğrulandı.';
+}
 render();
-(async function loop() { await refresh(); setTimeout(loop, status && status.state === 'running' ? 500 : 2000); })();
+(async function loop() { await refresh(); setTimeout(loop, status && status.state !== 'idle' ? 500 : 2000); })();
 </script>
 </body>
 </html>

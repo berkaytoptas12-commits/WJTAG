@@ -5,7 +5,9 @@ Waveshare ESP32-S3-LCD-1.28 kartı, programlama dosyasını tarayıcıdan alır 
 Durum yuvarlak ekranda görünür. Aynı kart, OpenOCD ile STM32 gibi hedefler için CMSIS-DAP
 programlayıcı olarak da çalışır.
 
-![Ekran görüntüleri](docs/ekran.png)
+![Web arayüzü](docs/arayuz.png)
+
+![Kartın ekranı](docs/ekran.png)
 
 > **Durum:** Emülatörde ve simüle edilen bir FPGA ile denendi. Gerçek kartta ve gerçek bir
 > MPF300T'de henüz denenmedi. Aşağıdaki sırayı izle.
@@ -59,11 +61,15 @@ ayarlarını siler ve yeni bir şifre üretilir. Dokunmatik sürümde (ESP32-S3-
 
 1. Libero SoC'de tasarımı tamamla, *Design Flow > Handoff Design for Production > Export Bitstream*
    ile dışa aktar. MPF300 için **DAT** seç (aşağıdaki tabloya bak).
-2. Bilgisayarı ekrandaki Wi-Fi ağına bağla ve tarayıcıda ekrandaki adresi aç: <http://192.168.4.1>
+2. Bilgisayarı ekrandaki Wi-Fi ağına bağla ve tarayıcıda <http://wjtag.local>
+   adresini aç. Bu adres kart hangi ağda olursa olsun aynıdır. Açılmazsa ekrandaki IP'yi yaz (kartın kendi
+   ağında hep <http://192.168.4.1>).
 3. **FPGA'yı bul**'a bas. Hiçbir şey yazmaz; kabloların doğru olduğunu gösterir. Bu adım başarılı
    olmadan devam etme.
-4. Dosyayı seç ve **Karta yükle**. Dosya kartta kalır, sonraki açılışta yeniden yüklemek gerekmez.
-5. **Programla** (STAPL'da **PROGRAM**). MPF300 için birkaç dakika sürmesi beklenir (tahmin). Bu
+4. Dosyayı seç veya sayfaya bırak: hemen karta yüklenir, FPGA'ya yazılmaz. Dosya kartta kalır, sonraki
+   açılışta yeniden yüklemek gerekmez.
+5. **Programla ve doğrula**: kart FPGA'yı bulur, dosyanın ona uyduğunu kontrol eder, programlar ve
+   doğrular (STAPL'da PROGRAM, varsa VERIFY). MPF300 için birkaç dakika sürmesi beklenir (tahmin). Bu
    sırada beslemeyi kesme. Wi-Fi kopsa bile işlem sürer: dosya karttadır.
 
 ### Dosya türleri
@@ -71,7 +77,7 @@ ayarlarını siler ve yeni bir şifre üretilir. Dokunmatik sürümde (ESP32-S3-
 | Tür | Nasıl çalışır | MPF300 için |
 |---|---|---|
 | **DAT** | Microchip'in DirectC kodu kartta çalışır | **Önerilen.** Yaklaşık 9 MB, karta sığar |
-| **STAPL** (`.stp`) | Tarayıcı derler, kart çalıştırır. İşlemler (PROGRAM, VERIFY, DEVICE_INFO...) düğme olur | Metin olarak sığmaz, derlenince yaklaşık 9 MB olur ve sığar |
+| **STAPL** (`.stp`) | Tarayıcı derler, kart çalıştırır. Düğmeler dosyadaki PROGRAM, VERIFY, DEVICE_INFO ve ERASE işlemlerini çalıştırır, kalanlar listededir | Metin olarak sığmaz, derlenince yaklaşık 9 MB olur ve sığar |
 | **SVF** | Tarayıcı derler | Sığmaz: çalışırken bilgisayardan gönderilir. Wi-Fi 25 saniyeden uzun koparsa yarıda kalır |
 
 SVF hazır olmayı bekleyemez, yalnızca sabit süre bekler; hata olunca da nedenini söylemez. Bu yüzden
@@ -79,13 +85,13 @@ PolarFire'da DAT veya STAPL kullan. SVF ve STAPL başka üreticilerin aygıtlar�
 
 ### JTAG hızı ve SPI
 
-Sayfada varsayılan hız **GPIO, 2 MHz**'tir: bütün pinleri işlemci sürer. **SPI** seçeneklerinde veri
-baytlarını ESP32'nin SPI3 kontrolcüsü gönderir; TMS ve kalan bitler yine GPIO'dur (PolarFire
-programlarken saatlerin yaklaşık %80'i SPI'dan geçer).
+Varsayılan hız **SPI, 5 MHz**'tir (Libero'nun STAPL dosyalarındaki 4 MHz'e yakın). Veri baytlarını
+ESP32'nin SPI3 kontrolcüsü gönderir; TMS ve kalan bitler yine GPIO'dur (PolarFire
+programlarken saatlerin yaklaşık %80'i SPI'dan geçer). **GPIO** seçeneklerinde bütün pinleri işlemci sürer.
 
-SPI seçilince kart önce aynı deneme verisini hem GPIO hem SPI ile zincirden geçirip karşılaştırır.
-Fark varsa hızı yarıya indirir, 1 MHz'te de olmazsa GPIO'ya döner. Kullanılan hız günlüğün ilk
-satırında yazar. SPI yolu gerçek donanımda henüz denenmedi: önce GPIO ile başarılı ol, sonra SPI'yı dene.
+SPI'da kart her işlemden önce aynı deneme verisini hem GPIO hem SPI ile zincirden geçirip karşılaştırır.
+Fark varsa hızı yarıya indirir, 1 MHz'te de olmazsa GPIO'ya döner. Gerçekten kullanılan hız sayfada
+ve kartın çıktısının ilk satırında yazar. SPI yolu gerçek donanımda henüz denenmedi: sorun çıkarsa GPIO'yu dene.
 Libero dosyalarına göre MPF300T'nin TCK sınırı 25 MHz'tir.
 
 STAPL ve SVF dosyaları kendi hız sınırını da koyabilir; kart ikisinden düşük olanı kullanır. İncelenen Libero
@@ -179,7 +185,7 @@ wifi "ag adi" "parola"
 ```
 
 Sonra **BOOT düğmesini 1,5 saniye basılı tut, "Bırak" yazınca bırak.** Kart yeniden başlar ve ağa
-bağlanır; yeni IP ekranda görünür. OpenOCD'ye bu IP'yi ver:
+bağlanır; yeni IP ekranda görünür, web sayfası yine <http://wjtag.local> adresindedir. OpenOCD'ye bu IP'yi ver:
 
 ```bash
 openocd -c "set PROBE 192.168.1.50" -f host/wireless-jtag.cfg -f target/stm32f1x.cfg

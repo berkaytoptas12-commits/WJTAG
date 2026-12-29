@@ -20,7 +20,8 @@ set(PRIV_REQUIRES "spi_flash" "esp_driver_gpio" "esp_adc" "esp_app_format"
     # Display and console: unconditional for the same reason as esp_wifi below.
     "esp_lcd" "esp_driver_spi" "lvgl__lvgl" "espressif__esp_lcd_gc9a01"
     "espressif__esp_linenoise"
-    "directc" "jtag" "player" "esp_http_server" "esp_partition")
+    "directc" "jtag" "player" "esp_http_server" "esp_partition"
+    "espressif__mdns")
 
 # esp_wifi unconditional: REQUIRES resolves before sdkconfig is available.
 set(REQUIRES
