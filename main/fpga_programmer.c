@@ -2,6 +2,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+#include <inttypes.h>
 #include <stdatomic.h>
 #include <stdio.h>
 #include <string.h>
@@ -230,6 +231,59 @@ static bool on_read(void *ctx, void *buf, size_t len)
     return true;
 }
 
+static void on_speed(void *ctx, jtag_speed_t speed)
+{
+    char text[96];
+    snprintf(text, sizeof(text), "JTAG: %s, en fazla %lu kHz%s\n",
+            speed.spi ? "SPI" : "GPIO", (unsigned long)speed.khz,
+            speed.spi != action_speed.spi || speed.khz < action_speed.khz ?
+            " (istenen hızda hata var, düşürüldü)" : "");
+    on_log(NULL, text);
+    xSemaphoreTake(lock, portMAX_DELAY);
+    status.speed = speed;
+    xSemaphoreGive(lock);
+}
+
+// By the lower 12 bits of an IDCODE (JEP106).
+static const char *manufacturer(uint32_t idcode)
+{
+    switch (idcode & 0xFFF) {
+        case 0x041: return "STMicroelectronics";
+        case 0x043: return "Lattice";
+        case 0x093: return "Xilinx";
+        case 0x0DD: return "Intel/Altera";
+        case 0x1CF: return "Microchip";
+        case 0x477: return "ARM";
+        case 0x81B: return "Gowin";
+        case 0x000: return "IDCODE yok";
+        default: return "bilinmeyen üretici";
+    }
+}
+
+// Lists the chain. False if DirectC should have a look: a PolarFire FPGA, or
+// nothing at all, which it explains better.
+static bool identify_chain(fpga_result_t *result)
+{
+    uint32_t ids[8];
+    const unsigned count = jtag_chain(ids, 8);
+    size_t len = 0;
+
+    for (unsigned i = 0; i < count; i++) {
+        char text[80];
+        snprintf(text, sizeof(text), "%u. aygıt: IDCODE %08" PRIX32 ", %s\n",
+                i + 1, ids[i], manufacturer(ids[i]));
+        on_log(NULL, text);
+        if (len < sizeof(result->chip))
+            len += snprintf(result->chip + len, sizeof(result->chip) - len,
+                    "%s%s", i > 0 ? " + " : "", manufacturer(ids[i]));
+    }
+    if (count == 0 || (count == 1 && (ids[0] & 0xFFF) == 0x1CF))
+        return false;
+    result->idcode = ids[0];
+    result->text = "Başarılı";
+    return true;
+}
+
 static fpga_result_t run_action(fpga_action_t action, uint32_t entry)
 {
     static const directc_callbacks_t directc_callbacks = {
@@ -257,6 +311,9 @@ static fpga_result_t run_action(fpga_action_t action, uint32_t entry)
         return (fpga_result_t){ .error = r.error, .detail = r.detail,
                 .text = player_error_text(&r) };
     }
+    fpga_result_t result = { 0 };
+    if (action == FPGA_IDENTIFY && identify_chain(&result))
+        return result;
     const directc_result_t r = directc_run(directc_actions[action], image,
             status.file_size, &directc_callbacks);
     return (fpga_result_t){ .error = r.error, .detail = r.detail,
@@ -268,11 +325,12 @@ static bool is_stm32(fpga_action_t action)
     return action >= FPGA_STM32_IDENTIFY && action <= FPGA_STM32_ERASE;
 }
 
-static fpga_result_t run_stm32(fpga_action_t action, uint32_t khz)
+static fpga_result_t run_stm32(fpga_action_t action)
 {
     static const stm32_callbacks_t callbacks = {
         .log = on_log,
         .progress = on_progress,
+        .speed = on_speed,
     };
     static const stm32_action_t actions[] = {
         [FPGA_STM32_IDENTIFY] = STM32_IDENTIFY,
@@ -288,7 +346,8 @@ static fpga_result_t run_stm32(fpga_action_t action, uint32_t khz)
         file.data = image + h->data;
         file.data_length = h->data_len;
     }
-    const stm32_result_t r = stm32_run(actions[action], &file, khz, &callbacks);
+    const stm32_result_t r = stm32_run(actions[action], &file, action_speed,
+            &callbacks);
     fpga_result_t result = { .error = r.error, .detail = (int32_t)r.detail,
             .idcode = r.idcode, .text = stm32_error_text(&r) };
     strlcpy(result.chip, r.chip, sizeof(result.chip));
@@ -298,29 +357,17 @@ static fpga_result_t run_stm32(fpga_action_t action, uint32_t khz)
 static void action_task(void *arg)
 {
     const fpga_action_t action = (fpga_action_t)(intptr_t)arg;
-    const jtag_speed_t wanted = action_speed;
-    jtag_speed_t speed = wanted;
-    char text[128];
+    jtag_speed_t speed = action_speed;
+    char text[64];
 
-    if (is_stm32(action)) {
-        speed.spi = false;  // SWD has one data line for both directions.
-        snprintf(text, sizeof(text), "SWD: en fazla %lu kHz\n",
-                (unsigned long)speed.khz);
-    } else {
+    if (!is_stm32(action)) {    // The STM32 programmer opens the port itself.
         jtag_open(&speed);
-        snprintf(text, sizeof(text), "JTAG: %s, en fazla %lu kHz%s\n",
-                speed.spi ? "SPI" : "GPIO", (unsigned long)speed.khz,
-                speed.spi != wanted.spi || speed.khz < wanted.khz ?
-                " (istenen hızda hata var, düşürüldü)" : "");
+        on_speed(NULL, speed);
     }
-    on_log(NULL, text);
-    xSemaphoreTake(lock, portMAX_DELAY);
-    status.speed = speed;
-    xSemaphoreGive(lock);
 
     const int64_t start = esp_timer_get_time();
     const fpga_result_t result = is_stm32(action) ?
-            run_stm32(action, speed.khz) : run_action(action, action_entry);
+            run_stm32(action) : run_action(action, action_entry);
     const int64_t end = esp_timer_get_time();
     if (!is_stm32(action))
         jtag_close();
@@ -331,8 +378,8 @@ static void action_task(void *arg)
     printf("FPGA action %d: error %d, detail %ld, IDCODE %08lX, %lld ms, "
             "%s %lu kHz, stack left %u, lowest free heap %lu.\n", action, result.error,
             (long)result.detail, (unsigned long)result.idcode,
-            (end - start) / 1000, speed.spi ? "SPI" : "GPIO",
-            (unsigned long)speed.khz,
+            (end - start) / 1000, status.speed.spi ? "SPI" : "GPIO",
+            (unsigned long)status.speed.khz,
             (unsigned)uxTaskGetStackHighWaterMark(NULL),
             (unsigned long)esp_get_minimum_free_heap_size());
 

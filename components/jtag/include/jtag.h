@@ -56,6 +56,10 @@ void jtag_scan(bool ir, const uint8_t *tdi, uint8_t *tdo, uint32_t bits, jtag_st
 void jtag_scan_begin(bool ir);
 void jtag_scan_shift(const uint8_t *tdi, uint8_t *tdo, uint32_t bits, bool last);
 
+/* Resets the TAPs and reads their IDCODEs, the device next to TDO first; 0 for
+ * one without. Returns their number, 0 if TDO does not move. */
+unsigned jtag_chain(uint32_t *ids, unsigned max);
+
 /* For code that tracks the TAP state itself (DirectC). */
 void jtag_raw_tms(bool tms);
 void jtag_raw_shift(const uint8_t *tdi, uint32_t first_bit, uint8_t *tdo, uint32_t bits, bool last_tms);

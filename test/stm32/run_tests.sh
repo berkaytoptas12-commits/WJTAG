@@ -5,8 +5,8 @@ set -e
 T=$(cd "$(dirname "$0")" && pwd); R=$T/../..
 W=$(mktemp -d); trap 'rm -rf "$W"' EXIT; cd "$W"
 gcc -g -O2 -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Wno-unused-parameter -std=gnu11 \
-    -I"$T/host" -I"$T" -I"$R/components/stm32/include" -I"$R/components/stm32" -o run \
-    "$T/run_host.c" "$T/stm32_sim.c" "$R/components/stm32/stm32.c" "$R/components/stm32/swd.c"
+    -I"$T/host" -I"$T" -I"$T/../fpga/host" -I"$T/../fpga" -I"$R/components/jtag/include" -I"$R/components/stm32/include" -I"$R/components/stm32" \
+    -o run "$T/run_host.c" "$T/stm32_sim.c" "$R/components/jtag/jtag.c" "$R/components/stm32/stm32.c" "$R/components/stm32/dap.c"
 ./run
 ok() { echo "ok    $1"; }; bad() { echo "FAIL  $1"; failed=1; }
 python3 -I "$T/make_files.py" .

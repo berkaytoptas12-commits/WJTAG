@@ -205,6 +205,33 @@ void jtag_scan(bool ir, const uint8_t *tdi, uint8_t *tdo, uint32_t bits, jtag_st
 	jtag_goto(end_state);
 }
 
+unsigned jtag_chain(uint32_t *ids, unsigned max)
+{
+	/* A reset selects the IDCODE, which starts with a 1, or BYPASS, a single
+	 * 0. Behind the last device come the ones that go in here. */
+	static const uint8_t ones[4] = {0xff, 0xff, 0xff, 0xff};
+	unsigned count = 0;
+	bool end = false, any = false;
+	jtag_goto(JTAG_ST_RESET);
+	jtag_scan_begin(false);
+	while (count < max && !end) {
+		uint8_t in[4] = {0};
+		uint32_t id = 0;
+		jtag_scan_shift(ones, in, 1, false);
+		if (in[0] & 1) {
+			jtag_scan_shift(ones, in, 31, false);
+			id = 1 | ((uint32_t)in[0] | (uint32_t)in[1] << 8 | (uint32_t)in[2] << 16 | (uint32_t)in[3] << 24) << 1;
+			any = true;
+		}
+		end = id == 0xffffffff;
+		if (!end)
+			ids[count++] = id;
+	}
+	jtag_scan_shift(ones, NULL, 1, true);
+	jtag_goto(JTAG_ST_RESET);
+	return any ? count : 0;
+}
+
 /* --- Speed --------------------------------------------------------------- */
 
 static uint32_t limit(uint32_t khz, uint32_t max)

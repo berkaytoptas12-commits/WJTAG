@@ -8,8 +8,8 @@
 #include <stdio.h>
 #include <string.h>
 #include "stm32.h"
-#include "swd.h"
-#include "swd_pins.h"
+#include "dap.h"
+#include "stm32_port.h"
 
 #define FLASH_BASE  0x08000000u
 
@@ -30,9 +30,9 @@
 #define SR_WRPERR   (1u << 4) /* The same bit in all families. */
 
 typedef enum {
-	F1, /* F0, F1, F3: pages by address, half words. */
+	F1, /* F1, F3: pages by address, half words. */
 	F4, /* F2, F4, F7: sectors of different size, words. */
-	L4, /* L4, G0, G4: numbered pages, double words with ECC. */
+	L4, /* L4, G4: numbered pages, double words with ECC. */
 	FAMILIES,
 } family_t;
 
@@ -47,8 +47,7 @@ static const struct {
 	/* Erase and program 32 bits at a time: needs 2.7 V or more. */
 	[F4] = {0x40023C04, 0x40023C0C, 0x40023C10, 0x40023C14, 1u << 16, 0xF2, 1u << 31, 1u << 16,
 		1u << 1 | 2u << 8, 1u << 2 | 2u << 8, 1u << 0 | 2u << 8, 4},
-	/* G0 has two more busy bits, reserved in the others. */
-	[L4] = {0x40022008, 0x40022010, 0x40022014, 0x40022020, 7u << 16, 0x3FA, 1u << 31, 1u << 16,
+	[L4] = {0x40022008, 0x40022010, 0x40022014, 0x40022020, 1u << 16, 0x3FA, 1u << 31, 1u << 16,
 		1u << 1, 1u << 2 | 1u << 15, 1u << 0, 4},
 };
 
@@ -68,11 +67,6 @@ static const chip_t chips[] = {
 	{0x418, 256, F1, 2, 0x1FFFF7E0, "STM32F105/107"},
 	{0x420, 128, F1, 1, 0x1FFFF7E0, "STM32F100x4-xB"},
 	{0x428, 512, F1, 2, 0x1FFFF7E0, "STM32F100xC-xE"},
-	{0x444, 32, F1, 1, 0x1FFFF7CC, "STM32F03x"},
-	{0x445, 32, F1, 1, 0x1FFFF7CC, "STM32F04x/F070x6"},
-	{0x440, 64, F1, 1, 0x1FFFF7CC, "STM32F05x/F030x8"},
-	{0x448, 128, F1, 2, 0x1FFFF7CC, "STM32F07x"},
-	{0x442, 256, F1, 2, 0x1FFFF7CC, "STM32F09x/F030xC"},
 	{0x422, 256, F1, 2, 0x1FFFF7CC, "STM32F302/303xB-xC"},
 	{0x432, 256, F1, 2, 0x1FFFF7CC, "STM32F37x"},
 	{0x438, 64, F1, 2, 0x1FFFF7CC, "STM32F303x6-x8/F334"},
@@ -97,10 +91,6 @@ static const chip_t chips[] = {
 	{0x461, 1024, L4, 2, 0x1FFF75E0, "STM32L496/4A6"},
 	{0x462, 512, L4, 2, 0x1FFF75E0, "STM32L45x/46x"},
 	{0x464, 128, L4, 2, 0x1FFF75E0, "STM32L41x/42x"},
-	{0x456, 64, L4, 2, 0x1FFF75E0, "STM32G05x/G06x"},
-	{0x460, 128, L4, 2, 0x1FFF75E0, "STM32G07x/G08x"},
-	{0x466, 64, L4, 2, 0x1FFF75E0, "STM32G03x/G04x"},
-	{0x467, 512, L4, 2, 0x1FFF75E0, "STM32G0Bx/G0Cx"},
 	{0x468, 128, L4, 2, 0x1FFF75E0, "STM32G43x/G44x"},
 	{0x469, 512, L4, 4, 0x1FFF75E0, "STM32G47x/G48x"},
 	{0x479, 512, L4, 2, 0x1FFF75E0, "STM32G49x/G4Ax"},
@@ -113,11 +103,11 @@ typedef struct {
 	uint32_t size;       /* Of the flash, in bytes. */
 	uint32_t page;       /* Not for F4. */
 	uint32_t bank2;      /* Offset of the second bank, or ~0. */
-	uint32_t bank2_bit;  /* In CR */
 	uint32_t bank2_page; /* F4: number of its first sector. */
 	uint32_t work, done; /* For the progress. */
 	int percent;
 	bool stopped;
+	jtag_speed_t speed;  /* Asked for. */
 } job_t;
 
 /* --- Helpers ---------------------------------------------------------------- */
@@ -133,7 +123,7 @@ static bool fail(job_t *j, stm32_error_t error, uint32_t detail)
 {
 	if (j->result.error == STM32_OK) {
 		/* A dead link explains everything that comes after it. */
-		j->result.error = swd_failed() && error > STM32_LINK ? STM32_LINK : error;
+		j->result.error = dap_failed() && error > STM32_LINK ? STM32_LINK : error;
 		j->result.detail = detail;
 	}
 	return false;
@@ -147,38 +137,46 @@ static void advance(job_t *j, uint32_t bytes)
 		j->percent = percent;
 		j->cb->progress(j->cb->ctx, percent);
 	}
-	swd_delay_us(0);
+	jtag_delay_us(0);
 }
 
 /* --- Core ------------------------------------------------------------------- */
 
 static bool wait_halt(void)
 {
-	const uint32_t start = swd_time_us();
+	const uint32_t start = port_time_us();
 	do {
 		if (mem_read32(DHCSR) & S_HALT)
 			return true;
 		uint32_t dpidr; /* The port can be away during a reset. */
-		if (swd_failed())
-			swd_connect(&dpidr);
-		swd_delay_us(1000);
-	} while (swd_time_us() - start < 200000);
+		if (dap_failed())
+			dap_connect(&dpidr);
+		jtag_delay_us(1000);
+	} while (port_time_us() - start < 200000);
 	return false;
 }
 
-/* With hold, the program cannot switch the SWD pins off before we are in. */
+/* With hold, the program cannot switch the JTAG pins off before we are in.
+ * Opening the port also checks the speed, so the chain must be there. */
 static bool attach(job_t *j, bool hold)
 {
-	uint32_t dpidr = 0;
 	if (hold) {
-		pin_nrst(0);
-		swd_delay_us(20000);
+		jtag_close();
+		port_nrst(0);
+		jtag_delay_us(20000);
 	}
+	jtag_speed_t speed = j->speed;
+	jtag_open(&speed);
+	uint32_t idcode = 0;
 	bool ok = false;
 	for (int i = 0; i < 3 && !ok; i++)
-		ok = swd_connect(&dpidr);
-	if (ok)
-		LOG(j, "SWD: DPIDR %08lX%s\n", (unsigned long)dpidr, hold ? ", NRST basılıyken" : "");
+		ok = dap_connect(&idcode);
+	if (ok) {
+		j->cb->speed(j->cb->ctx, speed);
+		LOG(j, "JTAG IDCODE %08lX%s\n", (unsigned long)idcode, hold ? ", NRST basılıyken" : "");
+	} else if (idcode != 0 && hold) {
+		LOG(j, "Zincirde STM32 yok, ilk aygıt %08lX\n", (unsigned long)idcode);
+	}
 	return ok;
 }
 
@@ -188,11 +186,11 @@ static bool halt_at_reset(void)
 {
 	mem_write32(DHCSR, DHCSR_KEY | C_DEBUGEN | C_HALT);
 	mem_write32(DEMCR, VC_CORERESET);
-	if (swd_failed())
+	if (dap_failed())
 		return false;
 	mem_write32(AIRCR, SYSRESETREQ);
-	swd_clear();
-	swd_delay_us(20000);
+	dap_clear();
+	jtag_delay_us(20000);
 	return wait_halt();
 }
 
@@ -202,16 +200,17 @@ static bool connect(job_t *j, bool halt)
 	j->stopped = halt;
 	if (answered && (!halt || halt_at_reset()))
 		return true;
-	/* The program sleeps or uses the SWD pins: stop it before it starts. */
+	/* The program sleeps or uses the JTAG pins, as those made with CubeMX often
+	 * do: stop it before it starts. */
 	const bool answers_in_reset = attach(j, true);
 	if (answers_in_reset) {
 		j->stopped = true;
 		mem_write32(DHCSR, DHCSR_KEY | C_DEBUGEN | C_HALT);
 		mem_write32(DEMCR, VC_CORERESET);
-		swd_clear();
+		dap_clear();
 	}
-	pin_nrst(1);
-	swd_delay_us(20000);
+	port_nrst(1);
+	jtag_delay_us(20000);
 	if (answers_in_reset && halt_at_reset())
 		return true;
 	return fail(j, answered || answers_in_reset ? STM32_NO_HALT : STM32_NOT_FOUND, 0);
@@ -219,12 +218,12 @@ static bool connect(job_t *j, bool halt)
 
 static void run_target(void)
 {
-	swd_clear();
+	dap_clear();
 	mem_write32(DEMCR, 0);
 	mem_write32(DHCSR, DHCSR_KEY | C_DEBUGEN);
 	mem_write32(AIRCR, SYSRESETREQ);
-	swd_clear();
-	swd_delay_us(20000);
+	dap_clear();
+	jtag_delay_us(20000);
 	mem_write32(DHCSR, DHCSR_KEY);
 }
 
@@ -234,14 +233,14 @@ static bool identify(job_t *j)
 {
 	stm32_result_t *r = &j->result;
 	const uint32_t cpuid = mem_read32(CPUID), part = cpuid >> 4 & 0xFFF;
-	const char *core = part == 0xC20 ? "M0" : part == 0xC60 ? "M0+" : part == 0xC23 ? "M3" :
+	const char *core = part == 0xC23 ? "M3" :
 			   part == 0xC24 ? "M4" : part == 0xC27 ? "M7" : NULL;
-	if (swd_failed())
+	if (dap_failed())
 		return fail(j, STM32_LINK, 0);
 	if (core == NULL)
 		return fail(j, STM32_UNSUPPORTED, cpuid);
-	r->idcode = mem_read32(part == 0xC20 || part == 0xC60 ? 0x40015800 : 0xE0042000);
-	if (swd_failed())
+	r->idcode = mem_read32(0xE0042000);
+	if (dap_failed())
 		return fail(j, STM32_LINK, 0);
 	LOG(j, "Çekirdek: Cortex-%s, DBGMCU_IDCODE %08lX\n", core, (unsigned long)r->idcode);
 
@@ -254,7 +253,7 @@ static bool identify(job_t *j)
 
 	uint32_t kb = mem_read32(c->size_reg & ~3u) >> (c->size_reg & 2) * 8 & 0xFFFF;
 	const uint32_t option = mem_read32(regs[c->family].option);
-	if (swd_failed())
+	if (dap_failed())
 		return fail(j, STM32_LINK, 0);
 	if (kb == 0 || kb > c->max_kb) {
 		LOG(j, "Flash boyutu okunamadı (%lu), en büyüğü varsayıldı\n", (unsigned long)kb);
@@ -286,14 +285,8 @@ static bool identify(job_t *j)
 		break;
 	default:
 		protected = (option & 0xFF) != 0xAA;
-		j->bank2_bit = 1u << 11;
 		if ((c->dev_id == 0x415 || c->dev_id == 0x461) && (kb == 1024 || (option & 1u << 21)))
 			j->bank2 = j->size / 2;
-		if (c->dev_id == 0x467 && (option & 1u << 21)) {
-			j->bank2 = j->size / 2;
-			j->bank2_bit = 1u << 13;
-			odd = !(option & 1u << 20);
-		}
 		if (c->dev_id == 0x469 && (option & 1u << 22)) {
 			j->page = 2048;
 			j->bank2 = c->max_kb * 1024u / 2; /* With a gap in small ones. */
@@ -320,7 +313,7 @@ static void find_page(const job_t *j, uint32_t offset, uint32_t *start, uint32_t
 	if (j->chip->family != F4) {
 		number = in_bank / size;
 		first = number * size;
-		*select = j->chip->family == F1 ? 0 : number << 3 | (bank ? j->bank2_bit : 0);
+		*select = j->chip->family == F1 ? 0 : number << 3 | (bank ? 1u << 11 : 0);
 	} else {
 		/* Four small sectors, one of 4 times and then all of 8 times the size. */
 		if (in_bank < 4 * size) {
@@ -359,16 +352,16 @@ static uint32_t outside(const job_t *j, uint32_t offset, uint32_t length)
 
 static bool flash_wait(job_t *j, uint32_t address, uint32_t timeout_ms, stm32_error_t error)
 {
-	const uint32_t start = swd_time_us();
+	const uint32_t start = port_time_us();
 	uint32_t sr;
 	while ((sr = mem_read32(regs[j->chip->family].sr)) & regs[j->chip->family].busy) {
-		if (swd_time_us() - start > timeout_ms * 1000) {
+		if (port_time_us() - start > timeout_ms * 1000) {
 			LOG(j, "Flash %lu ms içinde bitirmedi\n", (unsigned long)timeout_ms);
 			return fail(j, error, address);
 		}
-		swd_delay_us(timeout_ms > 1000 ? 1000 : 0);
+		jtag_delay_us(timeout_ms > 1000 ? 1000 : 0);
 	}
-	if (swd_failed())
+	if (dap_failed())
 		return fail(j, STM32_LINK, address);
 	if (sr & regs[j->chip->family].errors) {
 		LOG(j, "Flash hatası: SR %08lX, adres %08lX\n", (unsigned long)sr, (unsigned long)address);
@@ -387,7 +380,7 @@ static bool flash_unlock(job_t *j)
 		mem_write32(r->keyr, KEY1);
 		mem_write32(r->keyr, KEY2);
 	}
-	if (mem_read32(r->cr) & r->lock || swd_failed()) {
+	if (mem_read32(r->cr) & r->lock || dap_failed()) {
 		LOG(j, "Flash kilidi açılmadı\n");
 		return fail(j, STM32_ERASE_FAILED, FLASH_BASE);
 	}
@@ -401,7 +394,7 @@ static void flash_lock(job_t *j)
 
 static bool can_have_two_banks(const chip_t *c)
 {
-	return c->dev_id == 0x415 || c->dev_id == 0x461 || c->dev_id == 0x467 || c->dev_id == 0x469;
+	return c->dev_id == 0x415 || c->dev_id == 0x461 || c->dev_id == 0x469;
 }
 
 static bool erase_all(job_t *j)
@@ -501,7 +494,7 @@ static bool walk(job_t *j, const stm32_image_t *image, bool write)
 			} else {
 				uint8_t block[1024];
 				mem_read(address, block, n);
-				if (swd_failed())
+				if (dap_failed())
 					return fail(j, STM32_LINK, address);
 				for (uint32_t k = 0; k < n; k++) {
 					if (block[k] == data[k])
@@ -547,16 +540,17 @@ static void work(job_t *j, stm32_action_t action, const stm32_image_t *image)
 	flash_lock(j);
 }
 
-stm32_result_t stm32_run(stm32_action_t action, const stm32_image_t *image, uint32_t khz,
+stm32_result_t stm32_run(stm32_action_t action, const stm32_image_t *image, jtag_speed_t speed,
 			 const stm32_callbacks_t *cb)
 {
-	job_t j = {.cb = cb, .percent = -1};
-	swd_pins_start(khz);
+	job_t j = {.cb = cb, .percent = -1, .speed = speed};
+	port_start();
 	work(&j, action, image);
 	if (j.stopped && j.result.error != STM32_NOT_FOUND)
 		run_target();
-	swd_disconnect();
-	swd_pins_stop();
+	dap_disconnect();
+	jtag_close();
+	port_stop();
 	return j.result;
 }
 
@@ -567,7 +561,7 @@ const char *stm32_error_text(const stm32_result_t *result)
 	case STM32_NOT_FOUND: return "STM32 bulunamadı";
 	case STM32_UNSUPPORTED: return "Bu çip desteklenmiyor";
 	case STM32_NO_HALT: return "İşlemci durdurulamadı";
-	case STM32_LINK: return "SWD bağlantısı koptu";
+	case STM32_LINK: return "JTAG bağlantısı koptu";
 	case STM32_PROTECTED: return "Okuma koruması açık";
 	case STM32_BAD_FILE: return "Dosya bozuk";
 	case STM32_RANGE: return "Dosya flash'a sığmıyor";

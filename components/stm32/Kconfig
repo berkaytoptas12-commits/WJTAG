@@ -1,11 +1,5 @@
-menu "STM32 programmer (SWD)"
-    config SWD_GPIO_SWCLK
-        int "GPIO number for SWCLK"
-        default 15
-    config SWD_GPIO_SWDIO
-        int "GPIO number for SWDIO"
-        default 16
-    config SWD_GPIO_NRESET
+menu "STM32 programmer"
+    config STM32_GPIO_NRST
         int "GPIO number for NRST"
         default 21
 endmenu

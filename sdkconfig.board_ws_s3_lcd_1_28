@@ -50,3 +50,7 @@ CONFIG_ESP_UART_BRIDGE_1_RXD_PIN=35
 # http://wjtag.local: only answers.
 CONFIG_MDNS_ENABLE_CONSOLE_CLI=n
 CONFIG_MDNS_ENABLE_BROWSE=n
+
+# OpenOCD overruns a buffer of 1024 bytes when it is offered more (JTAG scans
+# longer than a packet, such as an FPGA bitstream).
+CONFIG_ESP_DAP_TCP_MAX_PKT_SIZE=1024

@@ -9,7 +9,7 @@
  *   POST /api/image     file as raw body: .dat, or compiled by loader.js
  *   POST /api/run?action=identify|device_info|program|verify|erase|play|stream
  *                        |stm32_identify|stm32_program|stm32_verify|stm32_erase
- *                 &entry=<STAPL action> &spi=0|1 &khz=<TCK or SWCLK limit>
+ *                 &entry=<STAPL action> &spi=0|1 &khz=<TCK limit>
  *   POST /api/stream?n= piece number n of a streamed SVF program, if there is
  *                       room
  *   POST /api/cancel
@@ -115,7 +115,7 @@ static esp_err_t status_handler(httpd_req_t *req)
         [FPGA_FILE_FIRMWARE] = "firmware",
     };
     fpga_status_t s;
-    char json[640];
+    char json[704];
 
     fpga_programmer_get_status(&s);
     int len = snprintf(json, sizeof(json),

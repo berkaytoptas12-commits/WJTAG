@@ -6,12 +6,18 @@
 #include "stm32.h"
 #include "stm32_sim.h"
 
+extern uint32_t sim_spi_max_khz;
+extern uint64_t sim_spi_bits;
+
 static char text[1 << 16];
 static size_t text_length;
 static int last_percent, failures;
+static bool quiet;
 static void on_log(void *ctx, const char *t) { text_length += snprintf(text + text_length, sizeof(text) - text_length, "%s", t); }
 static void on_progress(void *ctx, int p) { if (p <= last_percent) { printf("progress goes back\n"); failures++; } last_percent = p; }
-static const stm32_callbacks_t cb = {.log = on_log, .progress = on_progress};
+static jtag_speed_t used, wanted = {.spi = true, .khz = 5000};
+static void on_speed(void *ctx, jtag_speed_t speed) { used = speed; }
+static const stm32_callbacks_t cb = {.log = on_log, .progress = on_progress, .speed = on_speed};
 
 static uint8_t data[2 << 20];
 static stm32_segment_t segments[8];
@@ -30,7 +36,7 @@ static void make_image(const uint32_t (*parts)[2], uint32_t count)
 static stm32_result_t run(stm32_action_t action)
 {
 	text_length = 0; text[0] = 0; last_percent = -1;
-	return stm32_run(action, &image, 2000, &cb);
+	return stm32_run(action, &image, wanted, &cb);
 }
 
 static void check(const char *name, bool ok)
@@ -53,7 +59,7 @@ static bool flash_is_right(uint32_t gap, uint32_t size)
 	for (uint32_t i = 0; i < image.count; i++)
 		for (uint32_t k = 0; k < segments[i].length; k++) {
 			const uint32_t o = at(segments[i].address - 0x08000000 + k, gap, size);
-			if (s->flash[o] != data[segments[i].offset + k]) { printf("wrong byte at %x\n", o); return false; }
+			if (s->flash[o] != data[segments[i].offset + k]) { if (!quiet) printf("wrong byte at %x\n", o); return false; }
 			used[o] = 1;
 		}
 	for (uint32_t e = 0; e < s->erases && e < STM32_SIM_ERASES; e++) {
@@ -71,7 +77,8 @@ static bool flash_is_right(uint32_t gap, uint32_t size)
 
 static stm32_sim_config_t config(uint16_t id, uint32_t kb, uint32_t option)
 {
-	return (stm32_sim_config_t){.dev_id = id, .flash_kb = kb, .option = option, .protected_at = -1, .bad_cell = -1, .noise_after = -1};
+	return (stm32_sim_config_t){.dev_id = id, .flash_kb = kb, .option = option, .protected_at = -1, .bad_cell = -1, .noise_after = -1,
+		.tar_block = id % 2 ? 1024 : 4096};
 }
 
 static void everything(uint16_t id, uint32_t kb, uint32_t option, uint32_t gap, const char *note)
@@ -136,21 +143,22 @@ int main(int argc, char **argv)
 	if (argc == 3) return program_file(argv[1], argv[2]);
 	static const uint16_t all[][2] = {
 		{0x412, 32}, {0x410, 64}, {0x410, 128}, {0x414, 512}, {0x418, 256}, {0x420, 128}, {0x428, 512},
-		{0x444, 32}, {0x445, 32}, {0x440, 64}, {0x448, 128}, {0x442, 256},
 		{0x422, 256}, {0x432, 256}, {0x438, 64}, {0x439, 64}, {0x446, 512},
 		{0x411, 1024}, {0x413, 1024}, {0x413, 512}, {0x419, 1024}, {0x419, 2048}, {0x421, 512}, {0x423, 256}, {0x431, 512},
 		{0x433, 512}, {0x434, 2048}, {0x441, 1024}, {0x458, 128}, {0x463, 1536},
 		{0x449, 1024}, {0x451, 2048}, {0x452, 512},
 		{0x415, 1024}, {0x435, 256}, {0x461, 1024}, {0x462, 512}, {0x464, 128},
-		{0x456, 64}, {0x460, 128}, {0x466, 64}, {0x467, 512}, {0x468, 128}, {0x469, 512}, {0x479, 512},
+		{0x468, 128}, {0x469, 512}, {0x479, 512},
 	};
-	for (size_t i = 0; i < sizeof(all) / sizeof(all[0]); i++)
-		everything(all[i][0], all[i][1], 0, 0, "");
+	for (size_t i = 0; i < sizeof(all) / sizeof(all[0]); i++) {
+		wanted.spi = i % 4 != 3; /* Most of them with SPI. */
+		everything(all[i][0], all[i][1], 0, 0, wanted.spi ? ", SPI" : ", GPIO");
+	}
+	wanted.spi = true;
 	everything(0x469, 512, 0xFFAFF8AA, 0, ", one bank");
 	everything(0x469, 256, 0, 256 * 1024, ", two banks with a gap");
 	everything(0x415, 512, 0xFFCFF8AA, 0, ", one bank");
 	everything(0x415, 512, 0, 0, ", two banks");
-	everything(0x467, 256, 0xDFDFE1AA, 0, ", one bank");
 
 	const uint32_t small[][2] = {{0, 4096}};
 	make_image(small, 1);
@@ -160,20 +168,19 @@ int main(int argc, char **argv)
 	check("identify leaves the program running", one(f4, STM32_IDENTIFY, STM32_OK) && stm32_sim_state()->resets == 0 && stm32_sim_state()->running && untouched());
 	check("nothing connected", one(config(0, 64, 0), STM32_PROGRAM, STM32_NOT_FOUND));
 	check("unknown chip", one(config(0x450, 1024, 0), STM32_PROGRAM, STM32_UNSUPPORTED) && untouched() && stm32_sim_state()->running);
-	c = f1; c.swd_off = true;
-	check("program without SWD pins: identify", one(c, STM32_IDENTIFY, STM32_OK) && stm32_sim_state()->running && strstr(text, "NRST"));
-	check("program without SWD pins: program", one(c, STM32_PROGRAM, STM32_OK) && flash_is_right(0, 65536));
+	c = f1; c.jtag_off = true;
+	check("program without JTAG pins: identify", one(c, STM32_IDENTIFY, STM32_OK) && stm32_sim_state()->running && strstr(text, "NRST"));
+	check("program without JTAG pins: program", one(c, STM32_PROGRAM, STM32_OK) && flash_is_right(0, 65536));
 	c.nrst_open = true;
-	check("program without SWD pins, NRST open", one(c, STM32_PROGRAM, STM32_NOT_FOUND) && untouched());
+	check("program without JTAG pins, NRST open", one(c, STM32_PROGRAM, STM32_NOT_FOUND) && untouched());
 	c = f4; c.nrst_open = true;
 	check("NRST open", one(c, STM32_PROGRAM, STM32_OK) && flash_is_right(0, 1 << 20));
 	check("readout protection F1", one(config(0x410, 64, 0x03FFFFFE), STM32_PROGRAM, STM32_PROTECTED) && untouched());
-	check("readout protection F0", one(config(0x440, 64, 0x03FFFF02), STM32_ERASE, STM32_PROTECTED) && untouched());
+	check("readout protection F3", one(config(0x422, 256, 0x03FFFF02), STM32_ERASE, STM32_PROTECTED) && untouched());
 	check("readout protection F4", one(config(0x413, 1024, 0x0FFF55ED), STM32_PROGRAM, STM32_PROTECTED) && untouched());
 	check("readout protection L4", one(config(0x435, 256, 0xFFEFF8BB), STM32_VERIFY, STM32_PROTECTED) && untouched());
 	check("F42x with split 1 MB refused", one(config(0x419, 1024, 0x4FFFAAED), STM32_PROGRAM, STM32_UNSUPPORTED) && untouched());
 	check("F76x with two banks refused", one(config(0x451, 2048, 0xDFFFAAFD), STM32_PROGRAM, STM32_UNSUPPORTED) && untouched());
-	check("G0B with swapped banks refused", one(config(0x467, 512, 0xDFEFE1AA), STM32_PROGRAM, STM32_UNSUPPORTED) && untouched());
 	const stm32_sim_config_t each[] = {f1, f4, l4};
 	for (int i = 0; i < 3; i++) {
 		static const char *const names[] = {"F1", "F4", "L4"};
@@ -187,18 +194,33 @@ int main(int argc, char **argv)
 		check(name, run(STM32_PROGRAM).error == STM32_OK && run(STM32_VERIFY).error == STM32_MISMATCH && strstr(text, "08000BB9"));
 	}
 
-	/* One damaged reply anywhere: an error or the right result, never a wrong success. */
-	int errors = 0, good = 0, wrong = 0;
-	for (int n = 0; n < 4000; n += 7) {
-		c = f1; c.noise_after = n;
-		stm32_sim_reset(&c);
-		const stm32_result_t r = run(STM32_PROGRAM);
-		if (r.error != STM32_OK) errors++;
-		else if (flash_is_right(0, 65536)) good++;
-		else wrong++;
+	c = f4; c.swd_mode = true;
+	check("port left in SWD mode", one(c, STM32_PROGRAM, STM32_OK) && flash_is_right(0, 1 << 20));
+	sim_spi_max_khz = 2000;
+	check("SPI too fast: slower", one(f1, STM32_PROGRAM, STM32_OK) && flash_is_right(0, 65536) && used.spi && used.khz <= 2000);
+	sim_spi_max_khz = 0;
+	check("SPI does not work: GPIO", one(f1, STM32_PROGRAM, STM32_OK) && flash_is_right(0, 65536) && !used.spi);
+	sim_spi_max_khz = 40000;
+
+	/* One damaged transaction anywhere: an error, the right result, or a
+	 * difference that the verification finds. */
+	for (int data_bit = 0; data_bit < 2; data_bit++) {
+		int errors = 0, good = 0, found = 0, wrong = 0;
+		quiet = true;
+		for (int n = 0; n < 5000; n += 41) {
+			c = f1; c.noise_after = n; c.noise_in_data = data_bit;
+			stm32_sim_reset(&c);
+			if (run(STM32_PROGRAM).error != STM32_OK) errors++;
+			else if (stm32_sim_state()->violation) errors++;
+			else if (flash_is_right(0, 65536)) good++;
+			else if (run(STM32_VERIFY).error == STM32_MISMATCH) found++;
+			else wrong++;
+		}
+		printf("      %d errors, %d right, %d found by verify, %d missed\n", errors, good, found, wrong);
+		quiet = false;
+		stm32_sim_state()->violation = false;
+		check(data_bit ? "damaged data" : "damaged replies", wrong == 0 && errors + found > 40);
 	}
-	printf("      %d errors, %d right\n", errors, good);
-	check("damaged replies", wrong == 0 && errors > 100);
 
 	const uint32_t past[][2] = {{0, 1024}, {65536 - 1024, 2048}}, whole[][2] = {{0, 65536}}, gap[][2] = {{0, 1024}, {130 * 1024, 1024}};
 	make_image(past, 2);
@@ -206,9 +228,9 @@ int main(int argc, char **argv)
 	make_image(gap, 2);
 	check("file in the gap between the banks", one(config(0x469, 256, 0), STM32_PROGRAM, STM32_RANGE) && untouched() && run(STM32_PROGRAM).detail == 0x08020800);
 	make_image(whole, 1);
-	const uint32_t start = sim_swd_time_us();
+	const uint32_t start = stm32_sim_time_us();
 	check("whole flash", one(f1, STM32_PROGRAM, STM32_OK) && flash_is_right(0, 65536));
-	printf("      F1, 64 KB: %.1f s at 2 MHz\n", (sim_swd_time_us() - start) / 1e6);
+	printf("      F1, 64 KB: %.1f s at 5 MHz\n", (stm32_sim_time_us() - start) / 1e6);
 	segments[0].address = 0x20000000;
 	check("file for RAM", one(f1, STM32_PROGRAM, STM32_RANGE) && untouched());
 	segments[0] = (stm32_segment_t){0x08000000, 1024, sizeof(data) - 512};

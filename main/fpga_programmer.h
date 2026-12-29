@@ -4,7 +4,7 @@
  * Keeps one programming file in flash and runs it: a Libero .dat file with
  * DirectC, or a program compiled from SVF or STAPL with the player. SVF
  * programs that do not fit can be streamed. Firmware for an STM32 goes into
- * its flash over SWD.
+ * its flash. Everything goes over JTAG.
  */
 #ifndef FPGA_PROGRAMMER_H
 #define FPGA_PROGRAMMER_H
@@ -30,7 +30,7 @@ typedef enum {
 } fpga_file_t;
 
 typedef enum {
-    FPGA_IDENTIFY,      // Needs no file.
+    FPGA_IDENTIFY,      // Any JTAG chain. Needs no file.
     FPGA_DEVICE_INFO,   // These four need a .dat file.
     FPGA_PROGRAM,
     FPGA_VERIFY,
@@ -49,7 +49,7 @@ typedef struct {
     int32_t detail;
     uint32_t idcode;    // 0 if unknown.
     const char *text;   // In Turkish.
-    char chip[48];      // STM32 only, else empty.
+    char chip[64];      // Name if known, else empty.
 } fpga_result_t;
 
 typedef struct {

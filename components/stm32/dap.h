@@ -1,20 +1,22 @@
 /* SPDX-License-Identifier: MIT
- * SWD host and memory access through the AHB-AP. */
-#ifndef SWD_H
-#define SWD_H
+ * Debug port of an ARM Cortex-M over JTAG, and memory access through it.
+ * jtag_open() must have been called. */
+#ifndef DAP_H
+#define DAP_H
 
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
-/* Connects and powers up the debug port. *dpidr: 0 if nobody answers. */
-bool swd_connect(uint32_t *dpidr);
+/* Finds the processor in the chain of an STM32 and powers up its debug port.
+ * *idcode: of the first device in the chain, 0 if there is none. */
+bool dap_connect(uint32_t *idcode);
 /* Switches the debug port off, so that the target can save power again. */
-void swd_disconnect(void);
+void dap_disconnect(void);
 
-/* After an error, the other calls fail too until swd_clear(). */
-bool swd_failed(void);
-void swd_clear(void);
+/* After an error, the other calls fail too until dap_clear(). */
+bool dap_failed(void);
+void dap_clear(void);
 
 uint32_t mem_read32(uint32_t address);
 void mem_write32(uint32_t address, uint32_t value);
@@ -24,4 +26,4 @@ void mem_read(uint32_t address, uint8_t *data, size_t length);
  * them, the target makes the next one wait. */
 void mem_write(uint32_t address, const uint8_t *data, size_t length, unsigned unit);
 
-#endif /* SWD_H */
+#endif /* DAP_H */

@@ -88,7 +88,7 @@ static void collect_fpga_state(status_ui_state_t *ui)
         [FPGA_STM32_ERASE] = "Siliniyor",
     };
     static const char *const done_titles[] = {
-        [FPGA_IDENTIFY] = "FPGA bulundu",
+        [FPGA_IDENTIFY] = "Aygıt bulundu",
         [FPGA_DEVICE_INFO] = "Bilgi okundu",
         [FPGA_PROGRAM] = "Programlandı",
         [FPGA_VERIFY] = "Doğrulandı",
@@ -100,7 +100,7 @@ static void collect_fpga_state(status_ui_state_t *ui)
         [FPGA_STM32_VERIFY] = "Doğrulandı",
         [FPGA_STM32_ERASE] = "Silindi",
     };
-    static char code[48];
+    static char code[64];
     fpga_status_t fpga;
 
     fpga_programmer_get_status(&fpga);
@@ -127,7 +127,7 @@ static void collect_fpga_state(status_ui_state_t *ui)
             if (stm32)     // The name only; the size does not fit.
                 snprintf(code, sizeof(code), "%.*s",
                         (int)strcspn(fpga.result.chip, ","), fpga.result.chip);
-            else if (fpga.result.idcode != 0)
+            else if (fpga.result.idcode != 0)    // The first one of a chain.
                 snprintf(code, sizeof(code), "ID %08lX",
                         (unsigned long)fpga.result.idcode);
             else

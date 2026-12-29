@@ -1,27 +1,30 @@
-# WJTAG: kablosuz programlayıcı (FPGA ve STM32)
+# WJTAG: kablosuz JTAG programlayıcı
 
-Waveshare ESP32-S3-LCD-1.28 kartını Wi-Fi üzerinden çalışan genel bir programlayıcıya çevirir. Dosyayı
-<http://wjtag.local> sayfasına bırakırsın, kart hedefi kendisi programlar ve doğrular. Durum yuvarlak ekranda görünür.
+Waveshare ESP32-S3-LCD-1.28 kartını Wi-Fi üzerinden çalışan genel bir **JTAG** programlayıcıya çevirir. Durum yuvarlak
+ekranda görünür. İki kullanım yolu var: tarayıcıda <http://wjtag.local> sayfası veya bilgisayarda OpenOCD.
 
-| Hedef | Bağlantı | Dosya | Nasıl |
-|---|---|---|---|
-| **PolarFire FPGA** (MPF300T) | JTAG, SPI ile | DAT, STAPL | Web sayfası |
-| **Diğer FPGA ve CPLD'ler** | JTAG, SPI ile | SVF, STAPL | Web sayfası |
-| **STM32** F0, F1, F2, F3, F4, F7, G0, G4, L4 | SWD | HEX, ELF, BIN | Web sayfası |
-| **Diğer STM32'ler ve ARM işlemciler**, hata ayıklama | SWD veya JTAG | HEX, ELF, BIN | OpenOCD |
+| Hedef | Web sayfası | OpenOCD |
+|---|---|---|
+| **Microchip PolarFire** (MPF300T) | DAT, STAPL, SVF | DAT (`host/polarfire.cfg`) |
+| **Xilinx** 7 serisi ve diğerleri | SVF | BIT, kalıcı flash için BIN (`host/xilinx.cfg`) |
+| **STM32** F1, F2, F3, F4, F7, G4, L4 | HEX, ELF, BIN | HEX, ELF, BIN, hata ayıklama |
+| **Diğer STM32'ler ve ARM işlemciler** (H7, L1, U5, H5, WB...) | – | HEX, ELF, BIN, hata ayıklama |
+| **Diğer FPGA ve CPLD'ler** (Intel, Lattice, Gowin...) | SVF, STAPL | Çipe göre |
+
+STM32 **F0, G0, L0 ve C0** çiplerinde JTAG yoktur, bu yüzden bu kartla programlanamazlar.
 
 ![Web arayüzü](docs/arayuz.png)
 
 ![Kartın ekranı](docs/ekran.png)
 
-> **Durum:** Emülatörde, simüle edilen bir FPGA ve STM32 ile denendi. Gerçek kartta, gerçek bir MPF300T'de ve
-> gerçek bir STM32'de henüz denenmedi. Aşağıdaki sırayı izle.
+> **Durum:** Emülatörde, simüle edilen PolarFire, Xilinx ve STM32 çipleriyle denendi. Gerçek kartta ve
+> gerçek çiplerde henüz denenmedi. Aşağıdaki sırayı izle.
 
 ## 1. Bağlantı
 
-Aynı anda yalnızca bir hedef bağla: FPGA ve STM32 aynı pinleri kullanır.
+Bütün hedefler aynı JTAG pinlerini kullanır. Aynı anda yalnızca bir hedef bağla.
 
-### FPGA (JTAG)
+### PolarFire
 
 | Sinyal | ESP32 kartı, H1 pini (GPIO) | FPGA kartı, 10 pinli JTAG konnektörü |
 |---|---|---|
@@ -45,17 +48,24 @@ Bağlamadan önce:
 Konnektör sırası [Microchip DirectC](https://github.com/microchip-fpga/directc) belgesindendir; kendi
 kartının şemasıyla karşılaştır.
 
-### STM32 (SWD)
+### STM32 ve Xilinx
 
-| Sinyal | ESP32 kartı, H1 pini (GPIO) | STM32 kartı |
-|---|---|---|
-| SWCLK | 17 (GPIO15) | SWCLK (PA14) |
-| SWDIO | 15 (GPIO16) | SWDIO (PA13) |
-| GND | 20 | GND |
-| NRST | 9 (GPIO21) | NRST. Zorunlu değil, ama program SWD pinlerini kapatıyorsa gerekir |
+| Sinyal | ESP32 kartı, H1 pini (GPIO) | STM32 pini | Xilinx 14 pinli konnektör |
+|---|---|---|---|
+| TCK | 17 (GPIO15) | PA14 | 6 |
+| TMS | 15 (GPIO16) | PA13 | 4 |
+| TDI | 13 (GPIO17) | PA15 | 10 |
+| TDO | 11 (GPIO18) | PB3 | 8 |
+| GND | 20 | GND | 3, 5, 7, 9, 11, 13 |
+| TRST | 7 (GPIO33) | PB4, isteğe bağlı | yok |
+| NRST | 9 (GPIO21) | NRST, **bağla** | yok |
+| – | bağlama | 3,3 V | 2 (VREF) |
 
-STM32 kendi beslemesiyle ve **3,3 V** ile çalışsın. H1.18 (5 V) burada da SWCLK'nin tam karşısındadır.
-Üzerinde ST-Link olan kartlarda (Nucleo, Discovery) ST-Link'i jumper'larla ayır.
+- **VREF 3,3 V olmalı.** Bazı Xilinx kartlarında JTAG 1,8 V veya 2,5 V'tur: seviye dönüştürücü olmadan bağlama.
+- Xilinx kartlarının çoğunda konnektör farklıdır (Digilent kartlarında 6 pinli). Pin adlarını kendi kartının şemasından al.
+- **STM32'de NRST'yi bağla.** CubeMX ile üretilen programlar çoğunlukla JTAG pinlerini kapatır. Kart o zaman çipi NRST ile
+  durdurup programlar. CubeMX'te *SYS > Debug* ayarını **JTAG** yapmak da olur.
+- Üzerinde ST-Link olan kartlarda (Nucleo, Discovery) ST-Link'i jumper'larla ayır.
 
 ## 2. Firmware'i karta yükleme
 
@@ -85,7 +95,7 @@ ayarlarını siler ve yeni bir şifre üretilir. Dokunmatik sürümde (ESP32-S3-
 2. Bilgisayarı ekrandaki Wi-Fi ağına bağla ve tarayıcıda <http://wjtag.local>
    adresini aç. Bu adres kart hangi ağda olursa olsun aynıdır. Açılmazsa ekrandaki IP'yi yaz (kartın kendi
    ağında hep <http://192.168.4.1>).
-3. **FPGA'yı bul**'a bas. Hiçbir şey yazmaz; kabloların doğru olduğunu gösterir. Bu adım başarılı
+3. **Aygıtı bul**'a bas. Zincirdeki çiplerin üreticisini ve IDCODE'unu gösterir. Hiçbir şey yazmaz; kabloların doğru olduğunu gösterir. Bu adım başarılı
    olmadan devam etme.
 4. Dosyayı seç veya sayfaya bırak: hemen karta yüklenir, FPGA'ya yazılmaz. Dosya kartta kalır, sonraki
    açılışta yeniden yüklemek gerekmez.
@@ -141,7 +151,7 @@ STAPL dosyasında bu sınır 4 MHz'tir. Günlükte `Dosyanın hız sınırı` sa
 
 ## 4. STM32'yi programlama
 
-1. <http://wjtag.local> sayfasında hedef olarak **STM32 (SWD)** seç.
+1. <http://wjtag.local> sayfasında hedef olarak **STM32 (JTAG)** seç.
 2. **STM32'yi bul**'a bas. Hiçbir şey yazmaz; çipin adını, flash boyutunu ve okuma korumasını gösterir.
 3. HEX, ELF veya BIN dosyasını seç veya sayfaya bırak. BIN dosyası adres taşımaz: yazılacağı yer **.bin** kutusundaki
    adrestir (normalde `0x08000000`). Kutuyu dosyayı seçmeden önce doldur.
@@ -150,16 +160,16 @@ STAPL dosyasında bu sınır 4 MHz'tir. Günlükte `Dosyanın hız sınırı` sa
 
 | Mesaj | Ne yapmalı |
 |---|---|
-| STM32 bulunamadı | SWDIO, SWCLK, GND ve beslemeyi kontrol et. Program SWD pinlerini kapatıyor veya uyuyorsa NRST'yi de bağla |
-| Bu çip desteklenmiyor | OpenOCD kullan (5. bölüm): H7, L0, L1, U5, H5, WB, WL ve diğerleri |
+| STM32 bulunamadı | Kabloları, GND'yi ve beslemeyi kontrol et, NRST'yi bağla. F0, G0, L0 ve C0'da JTAG yoktur |
+| Bu çip desteklenmiyor | OpenOCD kullan (5. bölüm): H7, L1, U5, H5, WB, WL ve diğerleri |
 | Okuma koruması açık | STM32CubeProgrammer ile kaldır. Bu, flash'ı siler |
 | Dosya flash'a sığmıyor | Dosya başka bir çip için derlenmiş ya da BIN adresi yanlış |
-| Doğrulama başarısız, SWD bağlantısı koptu | Kabloları kısalt, hızı düşür |
+| Doğrulama başarısız, JTAG bağlantısı koptu | Kabloları kısalt, hızı düşür |
 
 Kart, seçenek baytlarına (option bytes) hiç dokunmaz: koruma ne açabilir ne kaldırabilir. F2, F4 ve F7 için besleme en az
 2,7 V olmalıdır. İki bankalı bölünmüş F42x (1 MB) ve F76x flash düzenleri desteklenmez, kart bunu yazmadan söyler.
 
-SWD'de veri tek hat üzerinden iki yönde akar. Bu yüzden SPI ile değil GPIO ile sürülür.
+STM32'de de JTAG, SPI ile sürülür ve hız 3. bölümdeki gibi seçilir.
 
 ## 5. OpenOCD (diğer hedefler ve hata ayıklama)
 
@@ -193,25 +203,49 @@ ekle. Komut bitince OpenOCD kapanır; her seferinde tek komut ver. Diğer komutl
 bir gidiş-dönüş gerekir: MPF300'de yaklaşık bir saat (emülatör ölçümünden tahmin). OpenOCD'de PolarFire için
 `program` veya `flash` komutu yoktur.
 
-### İşlemciler: yükleme ve hata ayıklama
-
-SWD için yalnızca TCK (SWCLK), TMS (SWDIO) ve GND gerekir. nRESET H1.9'da (GPIO21), hedef seri portu
-H1.5 (TX, GPIO34) ve H1.3'tedir (RX, GPIO35). FPGA programlanırken OpenOCD bağlanamaz, tersi de geçerlidir.
-
-1. Karta güç ver. Ekranda **Hazır** yazınca bilgisayarı ekrandaki ağa, ekrandaki şifreyle bağla.
-2. Hedefe bağlan (örnek: STM32F1, SWD):
+### Xilinx'i OpenOCD ile programlama
 
 ```bash
-openocd -c "set TRANSPORT swd" -f host/wireless-jtag.cfg -f target/stm32f1x.cfg
+openocd -f host/xilinx.cfg -c "xilinx_identify"
+```
+
+```bash
+openocd -f host/xilinx.cfg -c "xilinx_program C:/proje/tasarim.bit"
+```
+
+`xilinx_program` çipi bulur, dosyanın o çip için olduğunu kontrol eder, yükler ve FPGA'nın DONE bitini okur. Tasarım
+**güç kesilince silinir**. Kalıcı olması için FPGA'nın yanındaki SPI flash'a yaz:
+
+```bash
+openocd -c "set PROXY C:/proje/bscan_spi_xc7a35t.bit" -f host/xilinx.cfg -c "xilinx_flash C:/proje/tasarim.bin"
+```
+
+Köprü dosyasını çipine göre [quartiq/bscan_spi_bitstreams](https://github.com/quartiq/bscan_spi_bitstreams) deposundan al.
+BIN dosyasını Vivado'da *Generate Memory Configuration File* ile (veya `write_cfgmem -format bin`) üret. Varsayılan aile 7
+serisidir. UltraScale için başa çipin adını ekle: `-c "set CHIP XCKU040"`. Diğer aileler dosyanın başında yazar. Zynq ve birden çok çipli
+zincirler hazır komutlarla çalışmaz.
+
+Vivado'nun kendisi bu kartı programlayıcı olarak görmez.
+
+### İşlemciler: yükleme ve hata ayıklama
+
+Hedef seri portu H1.5 (TX, GPIO34) ve H1.3'tedir (RX, GPIO35). Web sayfası programlama yaparken OpenOCD bağlanamaz,
+tersi de geçerlidir.
+
+1. Karta güç ver. Ekranda **Hazır** yazınca bilgisayarı ekrandaki ağa, ekrandaki şifreyle bağla.
+2. Hedefe bağlan (örnek: STM32F1):
+
+```bash
+openocd -f host/wireless-jtag.cfg -f target/stm32f1x.cfg
 ```
 
 3. Yazılım yükle:
 
 ```bash
-openocd -c "set TRANSPORT swd" -f host/wireless-jtag.cfg -f target/stm32f1x.cfg -c "program firmware.elf verify reset exit"
+openocd -f host/wireless-jtag.cfg -f target/stm32f1x.cfg -c "program firmware.elf verify reset exit"
 ```
 
-`TRANSPORT` verilmezse JTAG kullanılır. Hedefe göre `target/` altındaki dosyayı değiştir.
+Hedefe göre `target/` altındaki dosyayı değiştir.
 JTAG zincirinde ne olduğunu görmek için hedef dosyası vermeden:
 
 ```bash
@@ -281,8 +315,8 @@ programları da dener. MPF300T için Libero'dan alınmış bir `.stp` dosyası v
 test/stm32/run_tests.sh
 ```
 
-STM32 programlayıcısını (`components/stm32`) ve HEX/ELF/BIN dönüştürücüsünü 42 çip türünde sınar. Sanal STM32'nin
-kendisi de OpenOCD'nin sürücüleriyle sınanır: `test/stm32/openocd_check.sh <openocd> <tcl klasörü>`.
+STM32 programlayıcısını (`components/stm32`) ve HEX/ELF/BIN dönüştürücüsünü 33 çip türünde sınar. Sanal STM32'nin
+kendisi de OpenOCD'nin sürücüleriyle sınanır: `test/stm32/openocd_check.sh <openocd> <tcl klasörü>`. Xilinx komutları için: `test/xilinx/openocd_check.sh`.
 
 ## Kaynak ve lisans
 
