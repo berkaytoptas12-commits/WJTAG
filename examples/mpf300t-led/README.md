@@ -17,6 +17,11 @@ kullanır, yani kartta kullandığı **tek pin LED'dir**.
    internet gerekir.
 4. Aynı klasörde `led.dat` oluşur. Onu kartın sayfasına bırak.
 
+**Lisans:** Libero lisanssız çalışmaz, ama ücretsiz **Silver** lisansı `MPF300T-1FCG1152E`, `MPF300T-1FCG484E`,
+`MPF300TS-1FCG1152I`, `MPF300TS-1FGG484I` ve `MPF300TS-FGG484I` parçalarını kapsar
+([Libero 12.5 sürüm notları](https://coredocs.s3.amazonaws.com/Libero/12_5_0/Tool/libero_soc_v12_5_release_notes.pdf)). Diğer
+MPF300T'ler için ücretli lisans gerekebilir.
+
 **LED pinini tahmin etme.** Yanlış pin, karttaki başka bir çipin çıkışıyla çakışabilir.
 
 MPF300-EVAL-KIT için LED4 `F22` pinindedir
