@@ -8,7 +8,7 @@
 const STATES = ['RESET', 'IDLE', 'DRSELECT', 'DRCAPTURE', 'DRSHIFT', 'DREXIT1', 'DRPAUSE', 'DREXIT2',
   'DRUPDATE', 'IRSELECT', 'IRCAPTURE', 'IRSHIFT', 'IREXIT1', 'IRPAUSE', 'IREXIT2', 'IRUPDATE'];
 const STABLE = ['RESET', 'IDLE', 'DRPAUSE', 'IRPAUSE'];
-const KIND_STAPL = 1, KIND_SVF = 2, KIND_FIRMWARE = 3;
+const KIND_STAPL = 1, KIND_SVF = 2, KIND_FIRMWARE = 3, KIND_XFLASH = 4;
 const HEADER_SIZE = 56;
 
 class FileError extends Error {
@@ -1087,6 +1087,17 @@ const XILINX = {
 // The page explains a failure by the "line" where the player stopped.
 const BIT_STEP = {IDCODE: 1, INIT: 2, DATA: 3, CRC: 4, DONE: 5};
 
+// The first value that a bitstream writes to a configuration register, looking
+// only in front of the frame data. 0 if there is none.
+function bitRegister(data, register) {
+  const words = new DataView(data.buffer, data.byteOffset, data.length), end = Math.min(data.length - 8, 8192);
+  let sync = 0;
+  while (sync < end && words.getUint32(sync) !== 0xAA995566) sync++;
+  for (let i = sync + 4; i < end && words.getUint32(i) !== 0x30004000; i += 4)
+    if (words.getUint32(i) === (0x30000001 | register << 13) >>> 0) return words.getUint32(i + 4);
+  return 0;
+}
+
 function parseBit(src) {
   const wrong = () => new FileError('bu bir Xilinx .bit dosyası değil');
   if (src.length < 64 || src[0] !== 0 || src[1] !== 9 || src[13] !== 0x61) throw wrong();
@@ -1104,12 +1115,7 @@ function parseBit(src) {
   if (data.length !== length || length === 0) throw new FileError('.bit dosyası yarım');
   if (/PARTIAL=TRUE/i.test(fields.a)) throw new FileError('bu kısmi (partial) bir bitstream, tek başına yüklenemez');
 
-  // The IDCODE that the bitstream itself checks: in front of the frame data.
-  const words = new DataView(data.buffer, data.byteOffset, data.length), end = Math.min(length - 8, 8192);
-  let idcode = 0, sync = 0;
-  while (sync < end && words.getUint32(sync) !== 0xAA995566) sync++;
-  for (let i = sync + 4; i < end && !idcode && words.getUint32(i) !== 0x30004000; i += 4)
-    if (words.getUint32(i) === 0x30018001) idcode = words.getUint32(i + 4) & 0x0fffffff;
+  let idcode = bitRegister(data, 12) & 0x0fffffff;   // The bitstream itself checks it.
   const part = fields.b.toLowerCase().replace(/^xc/, '');
   if (!idcode) // Encrypted: by the name.
     for (const id in XILINX) if (part.startsWith(XILINX[id].slice(2).toLowerCase())) idcode = Number(id);
@@ -1118,7 +1124,16 @@ function parseBit(src) {
 }
 
 function compileBit(src, name) {
-  const b = parseBit(src), c = new SvfCompiler(), IDLE = 1, reverse = new Uint8Array(256);
+  const b = parseBit(src);
+  return svfProgram(bitOperations(b), aboutBit(b, name));
+}
+
+function aboutBit(b, name) {
+  return {name, format: 'BIT', device: b.chip, design: b.design, date: b.date, idcode: b.idcode.toString(16).toUpperCase().padStart(8, '0')};
+}
+
+function bitOperations(b) {
+  const c = new SvfCompiler(), IDLE = 1, reverse = new Uint8Array(256);
   for (let i = 0; i < 256; i++) for (let k = 0; k < 8; k++) if (i >> k & 1) reverse[i] |= 128 >> k;
   // Configuration data goes most significant bit first.
   const config = bytes => ({bits: bytes.length * 8, data: Uint8Array.from(bytes, x => reverse[x])});
@@ -1157,8 +1172,33 @@ function compileBit(src, name) {
   instruction(0x3F, 0x20, 0x20);
   reset();
   c.end();
-  return svfProgram(c.take(), {name, format: 'BIT', device: b.chip, design: b.design, date: b.date,
-    idcode: b.idcode.toString(16).toUpperCase().padStart(8, '0')});
+  return c.take();
+}
+
+// For the flash beside the FPGA: a .bit file as it is, or an .mcs file.
+// getBridge(name) resolves to the .bit file that connects the flash to JTAG.
+const BRIDGES = ['XC7S25', 'XC7S50', 'XC7A12T', 'XC7A15T', 'XC7A25T', 'XC7A35T', 'XC7A50T', 'XC7A75T', 'XC7A100T', 'XC7A200T', 'XC7K70T', 'XC7K160T', 'XC7K325T'];
+
+async function compileFlash(src, name, getBridge) {
+  let b;
+  if (/\.mcs$/i.test(name)) {
+    const parts = parseIntelHex(src), end = parts.reduce((n, p) => Math.max(n, p.address + p.data.length), 0);
+    if (end > 1 << 24) throw new FileError('MCS dosyası 16 MB\'tan büyük');
+    const data = new Uint8Array(end).fill(0xff);
+    for (const p of parts) data.set(p.data, p.address);
+    const idcode = bitRegister(data, 12) & 0x0fffffff;
+    if (!XILINX[idcode]) throw new FileError('MCS dosyasında Xilinx tasarımı bulunamadı');
+    b = {data, idcode, chip: XILINX[idcode], design: '', date: ''};
+  } else {
+    b = parseBit(src);
+  }
+  if (!BRIDGES.includes(b.chip)) throw new FileError(`${b.chip} için kalıcı yazma sayfadan yapılamıyor. OpenOCD ile dene (host/xilinx.cfg)`);
+  const bridge = parseBit(await getBridge(b.chip.toLowerCase()));
+  if (bridge.idcode !== b.idcode) throw new FileError('karttaki köprü bu çip için değil');
+  // SPI commands that read with four lines (register BSPI)
+  const four = [0x6B, 0x6C, 0xEB, 0xEC].includes(bitRegister(b.data, 31) & 255);
+  const info = {kind: 'xflash', ...aboutBit(b, name), format: /\.mcs$/i.test(name) ? 'MCS' : 'BIT', bytes: b.data.length, four};
+  return {info, data: program(KIND_XFLASH, bitOperations(bridge), b.data, info, [], {scanBytes: SEGMENT_BYTES, ramBits: four ? 1 : 0})};
 }
 
 // --- Programs for microcontrollers ------------------------------------------
@@ -1240,10 +1280,10 @@ function compileFirmware(src, name, address = FLASH_START) {
   return {info, data: program(KIND_FIRMWARE, table, data, info, [], {})};
 }
 
-if (typeof module !== 'undefined') module.exports = {compileBit, compileFirmware, compileStapl, compileSvf, svfOperations, svfHeader, parseAca, FileError};
+if (typeof module !== 'undefined') module.exports = {BRIDGES, compileBit, compileFlash, compileFirmware, compileStapl, compileSvf, svfOperations, svfHeader, parseAca, FileError};
 
 // --- Browser worker --------------------------------------------------------
-// {compile: File, limit, address} -> {info, data} | {tooLarge, info} | {error}
+// {compile: File, limit, address, permanent} -> {info, data} | {tooLarge, info} | {error}
 // {stream: File}, after the board has started the action "stream" -> {sent}
 // {stop: true} ends a stream.
 
@@ -1257,7 +1297,11 @@ async function* fileChunks(file) {
 }
 
 const PIECE = 16384;
-function bitOperations(src) { const d = compileBit(src, '').data, v = new DataView(d.buffer); return d.subarray(v.getUint32(16, true), v.getUint32(16, true) + v.getUint32(20, true)); }
+async function loadBridge(chip) {
+  const r = await fetch('/bridge?chip=' + chip, {signal: AbortSignal.timeout(20000)});
+  if (!r.ok) throw new FileError('köprü karttan okunamadı');
+  return new Uint8Array(await r.arrayBuffer());
+}
 let stopped = false;
 
 async function sendStream(file) {
@@ -1294,7 +1338,7 @@ async function sendStream(file) {
   };
   const waiting = new Bytes();
   waiting.data(svfHeader());
-  const operations = /\.bit$/i.test(file.name) ? [bitOperations(new Uint8Array(await file.arrayBuffer()))] : svfOperations(fileChunks(file), file.size);
+  const operations = /\.bit$/i.test(file.name) ? [bitOperations(parseBit(new Uint8Array(await file.arrayBuffer())))] : svfOperations(fileChunks(file), file.size);
   for await (const part of operations) {
     waiting.data(part);
     while (waiting.length >= PIECE) {
@@ -1319,6 +1363,7 @@ if (typeof WorkerGlobalScope !== 'undefined' && self instanceof WorkerGlobalScop
       }
       const f = m.compile;
       const r = /\.svf$/i.test(f.name) ? await compileSvf(fileChunks(f), f.size, f.name, m.limit)
+        : m.permanent || /\.mcs$/i.test(f.name) ? await compileFlash(new Uint8Array(await f.arrayBuffer()), f.name, loadBridge)
         : /\.bit$/i.test(f.name) ? compileBit(new Uint8Array(await f.arrayBuffer()), f.name)
         : /\.(hex|ihex|bin|elf|axf)$/i.test(f.name) ? compileFirmware(new Uint8Array(await f.arrayBuffer()), f.name, m.address)
         : compileStapl(new Uint8Array(await f.arrayBuffer()), f.name);

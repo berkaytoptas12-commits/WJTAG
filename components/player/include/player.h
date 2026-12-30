@@ -22,6 +22,7 @@ typedef enum {
 	PLAYER_STAPL = 1, /* Byte code for the virtual machine in vm.c. */
 	PLAYER_SVF = 2,   /* A list of operations; can be streamed. */
 	PLAYER_FIRMWARE = 3, /* For components/stm32. Not for player_run(). */
+	PLAYER_XFLASH = 4,   /* For components/xflash. player_run() loads the bridge. */
 } player_kind_t;
 
 typedef struct {
@@ -35,7 +36,8 @@ typedef struct {
 	uint32_t data, data_len;       /* STAPL: constant bits. */
 	uint32_t info, info_len;       /* JSON for the web page. */
 	uint32_t actions;              /* STAPL: uint32_t code offsets. */
-	uint32_t ram_bits;             /* STAPL: Boolean variables. */
+	uint32_t ram_bits;             /* STAPL: Boolean variables. XFLASH: 1 if the
+	                                * design reads the flash with four lines. */
 	uint32_t int_vars;             /* STAPL: integer variables. */
 	uint32_t scan_bytes;           /* SVF: longest scan segment. */
 } player_header_t;

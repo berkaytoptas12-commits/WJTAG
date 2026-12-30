@@ -6,7 +6,7 @@ ekranda görünür. İki kullanım yolu var: tarayıcıda <http://wjtag.local> s
 | Hedef | Web sayfası | OpenOCD |
 |---|---|---|
 | **Microchip PolarFire** (MPF300T) | DAT, STAPL, SVF | DAT (`host/polarfire.cfg`) |
-| **Xilinx** 7 serisi, UltraScale | BIT, SVF | BIT, kalıcı flash için BIN (`host/xilinx.cfg`) |
+| **Xilinx** 7 serisi, UltraScale | BIT (geçici veya kalıcı), MCS, SVF | BIT, kalıcı flash için BIN (`host/xilinx.cfg`) |
 | **STM32** F1, F2, F3, F4, F7, G4, L4 | HEX, ELF, BIN | HEX, ELF, BIN, hata ayıklama |
 | **Diğer STM32'ler ve ARM işlemciler** (H7, L1, U5, H5, WB...) | – | HEX, ELF, BIN, hata ayıklama |
 | **Diğer FPGA ve CPLD'ler** (Intel, Lattice, Gowin...) | SVF, STAPL | Çipe göre |
@@ -104,16 +104,23 @@ ayarlarını siler ve yeni bir şifre üretilir. Dokunmatik sürümde (ESP32-S3-
    sırada beslemeyi kesme. Wi-Fi kopsa bile işlem sürer: dosya karttadır.
 
 **Xilinx** için aynı adımlar geçerlidir, dosya olarak Vivado'nun `.bit` dosyasını bırak. Kart çipi bulur, dosyanın o çip için
-olduğunu kontrol eder, yükler, CRC'ye ve DONE bitine bakar. Tasarım **güç kesilince silinir**; kalıcı yazmak için 5. bölümdeki
-`xilinx_flash` komutunu kullan. Desteklenenler: Spartan-7, Artix-7, Kintex-7, Virtex-7 ve tek parçalı Kintex/Virtex UltraScale
-çipleri. Zynq ve birden çok çipli zincirler sayfadan yüklenmez.
+olduğunu kontrol eder, yükler, CRC'ye ve DONE bitine bakar. **.bin adresi** satırının yerindeki seçim tasarımın nereye
+gideceğini belirler:
+
+- **Geçici:** FPGA'nın kendisine. Saniyeler sürer, güç kesilince silinir. Spartan-7, Artix-7, Kintex-7, Virtex-7 ve tek parçalı
+  Kintex/Virtex UltraScale çipleri.
+- **Kalıcı:** FPGA'nın yanındaki SPI flash'a. Kart önce FPGA'ya küçük bir köprü tasarımı yükler, flash'ı siler, yazar, geri okuyup
+  karşılaştırır ve FPGA'yı flash'tan başlatır. Köprüler kartın içinde: bütün Artix-7'ler, XC7S25, XC7S50, XC7K70T, XC7K160T ve
+  XC7K325T. Diğerleri için 5. bölümdeki `xilinx_flash`. FPGA kartının mod jumper'ları (M2:M0) SPI'da olmalı.
+
+`.mcs` dosyaları her zaman kalıcı yazılır. Zynq ve birden çok çipli zincirler sayfadan yüklenmez.
 
 ### Dosya türleri
 
 | Tür | Nasıl çalışır | MPF300 için |
 |---|---|---|
 | **DAT** | Microchip'in DirectC kodu kartta çalışır | **Önerilen.** Yaklaşık 9 MB, karta sığar |
-| **BIT** | Tarayıcı derler, kart çalıştırır | Yalnızca Xilinx |
+| **BIT**, **MCS** | Tarayıcı derler, kart çalıştırır | Yalnızca Xilinx |
 | **STAPL** (`.stp`) | Tarayıcı derler, kart çalıştırır. Düğmeler dosyadaki PROGRAM, VERIFY, DEVICE_INFO ve ERASE işlemlerini çalıştırır, kalanlar listededir | Metin olarak sığmaz, derlenince yaklaşık 9 MB olur ve sığar |
 | **SVF** | Tarayıcı derler | Sığmaz: çalışırken bilgisayardan gönderilir. Wi-Fi 25 saniyeden uzun koparsa yarıda kalır |
 
@@ -211,7 +218,7 @@ bir gidiş-dönüş gerekir: MPF300'de yaklaşık bir saat (emülatör ölçüm�
 
 ### Xilinx'i OpenOCD ile programlama
 
-`.bit` dosyasını web sayfasından da yükleyebilirsin. OpenOCD, kalıcı flash'a yazmak ve otomatikleştirmek için gerekir.
+`.bit` dosyasını web sayfasından geçici veya kalıcı yükleyebilirsin. OpenOCD, sayfada olmayan çipler ve otomatikleştirmek için gerekir.
 
 ```bash
 openocd -f host/xilinx.cfg -c "xilinx_identify"
@@ -334,7 +341,8 @@ Apache-2.0) üzerine kuruludur. Özgün kod ilk commit'te değiştirilmeden duru
 ayarları (`sdkconfig.board_ws_*`), ekran ve düğme (`status_display.c`, `status_ui.c`), rastgele
 Wi-Fi şifresi (`wifi.c`) ve durum okuma (`cmsis_dap_tcp.c`). FPGA algoritması:
 [Microchip JTAG DirectC](https://github.com/microchip-fpga/directc) (MIT, `components/directc/vendor`). Yazı tipleri: Montserrat ve
-Font Awesome 5 Free (SIL OFL 1.1, lisansları `main/fonts` içinde).
+Font Awesome 5 Free (SIL OFL 1.1, lisansları `main/fonts` içinde). Xilinx flash köprüleri:
+[quartiq/bscan_spi_bitstreams](https://github.com/quartiq/bscan_spi_bitstreams) (MIT, `main/web/bridges`).
 
 Pinler [NuttX kart belgesinden](https://nuttx.apache.org/docs/latest/platforms/xtensa/esp32s3/boards/esp32s3-ws-lcd128/index.html),
 ekran pinleri ayrıca [Waveshare tablosundan](https://www.waveshare.com/wiki/ESP32-S3-LCD-1.28) kontrol edildi.

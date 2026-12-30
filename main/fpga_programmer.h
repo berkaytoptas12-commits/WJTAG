@@ -27,6 +27,7 @@ typedef enum {
     FPGA_FILE_STAPL,
     FPGA_FILE_SVF,
     FPGA_FILE_FIRMWARE,
+    FPGA_FILE_XFLASH,   // For the flash beside a Xilinx FPGA.
 } fpga_file_t;
 
 typedef enum {
@@ -41,6 +42,8 @@ typedef enum {
     FPGA_STM32_PROGRAM,  // These two need firmware.
     FPGA_STM32_VERIFY,
     FPGA_STM32_ERASE,
+    FPGA_XFLASH_PROGRAM, // These two need a file for the flash.
+    FPGA_XFLASH_VERIFY,
     FPGA_ACTION_COUNT,
 } fpga_action_t;
 
@@ -92,7 +95,7 @@ esp_err_t fpga_start(fpga_action_t action, uint32_t entry, jtag_speed_t speed);
 // is missing.
 esp_err_t fpga_stream_write(uint32_t number, const void *data, size_t len);
 
-// Stops FPGA_PLAY and FPGA_STREAM. DirectC actions cannot be stopped.
+// Stops FPGA_PLAY, FPGA_STREAM and FPGA_XFLASH_*. The others cannot be stopped.
 void fpga_cancel(void);
 
 // Copies the output from the given offset. Returns the bytes copied.

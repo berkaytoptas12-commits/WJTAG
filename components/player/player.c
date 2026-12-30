@@ -43,7 +43,8 @@ static bool inside(uint32_t offset, uint32_t len, uint32_t size)
 static bool header_ok(const player_header_t *h)
 {
 	return h->magic == PLAYER_MAGIC && h->version == PLAYER_VERSION &&
-	       (h->kind == PLAYER_STAPL || h->kind == PLAYER_SVF || h->kind == PLAYER_FIRMWARE);
+	       (h->kind == PLAYER_STAPL || h->kind == PLAYER_SVF ||
+		h->kind == PLAYER_FIRMWARE || h->kind == PLAYER_XFLASH);
 }
 
 bool player_check(const uint8_t *program, size_t available, size_t *size)
@@ -77,7 +78,7 @@ player_result_t player_run(const uint8_t *program, uint32_t action, const player
 	memcpy(&h, program, sizeof(h));
 	if (h.kind == PLAYER_STAPL)
 		return vm_run(program, action, cb);
-	if (h.kind != PLAYER_SVF)
+	if (h.kind != PLAYER_SVF && h.kind != PLAYER_XFLASH)
 		return player_result(PLAYER_BAD_PROGRAM, 0);
 	return svf_run(program + h.code, h.code_len, h.scan_bytes, cb);
 }

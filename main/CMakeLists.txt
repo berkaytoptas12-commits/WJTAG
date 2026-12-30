@@ -20,7 +20,7 @@ set(PRIV_REQUIRES "spi_flash" "esp_driver_gpio" "esp_adc" "esp_app_format"
     # Display and console: unconditional for the same reason as esp_wifi below.
     "esp_lcd" "esp_driver_spi" "lvgl__lvgl" "espressif__esp_lcd_gc9a01"
     "espressif__esp_linenoise"
-    "directc" "jtag" "player" "stm32" "esp_http_server" "esp_partition"
+    "directc" "jtag" "player" "stm32" "xflash" "esp_http_server" "esp_partition"
     "espressif__mdns")
 
 # esp_wifi unconditional: REQUIRES resolves before sdkconfig is available.
@@ -39,9 +39,13 @@ if(CONFIG_ESP_DAP_MANAGE_WIFI)
 endif()
 
 set(EMBED_TXTFILES)
+set(EMBED_FILES)
 if(CONFIG_ESP_FPGA_PROGRAMMER_ENABLED)
     list(APPEND COMPONENT_SRCS "fpga_programmer.c" "web_ui.c")
     list(APPEND EMBED_TXTFILES "web/index.html" "web/loader.js")
+    file(GLOB bridges RELATIVE ${CMAKE_CURRENT_LIST_DIR}
+        ${CMAKE_CURRENT_LIST_DIR}/web/bridges/*.gz)
+    list(APPEND EMBED_FILES ${bridges})
 endif()
 
 if(CONFIG_ESP_STATUS_DISPLAY_ENABLED)
@@ -91,5 +95,6 @@ idf_component_register(SRCS ${COMPONENT_SRCS}
                        PRIV_REQUIRES ${PRIV_REQUIRES}
                        REQUIRES ${REQUIRES}
                        INCLUDE_DIRS "."
-                       EMBED_TXTFILES ${EMBED_TXTFILES})
+                       EMBED_TXTFILES ${EMBED_TXTFILES}
+                       EMBED_FILES ${EMBED_FILES})
 

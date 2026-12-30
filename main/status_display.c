@@ -86,6 +86,8 @@ static void collect_fpga_state(status_ui_state_t *ui)
         [FPGA_STM32_PROGRAM] = "Programlanıyor",
         [FPGA_STM32_VERIFY] = "Doğrulanıyor",
         [FPGA_STM32_ERASE] = "Siliniyor",
+        [FPGA_XFLASH_PROGRAM] = "Flash'a yazılıyor",
+        [FPGA_XFLASH_VERIFY] = "Doğrulanıyor",
     };
     static const char *const done_titles[] = {
         [FPGA_IDENTIFY] = "Aygıt bulundu",
@@ -99,6 +101,8 @@ static void collect_fpga_state(status_ui_state_t *ui)
         [FPGA_STM32_PROGRAM] = "Programlandı",
         [FPGA_STM32_VERIFY] = "Doğrulandı",
         [FPGA_STM32_ERASE] = "Silindi",
+        [FPGA_XFLASH_PROGRAM] = "Flash'a yazıldı",
+        [FPGA_XFLASH_VERIFY] = "Doğrulandı",
     };
     static char code[64];
     fpga_status_t fpga;
@@ -118,7 +122,8 @@ static void collect_fpga_state(status_ui_state_t *ui)
         ui->fpga_writing = fpga.action != FPGA_IDENTIFY &&
                 fpga.action != FPGA_DEVICE_INFO && fpga.action != FPGA_VERIFY &&
                 fpga.action != FPGA_STM32_IDENTIFY &&
-                fpga.action != FPGA_STM32_VERIFY;
+                fpga.action != FPGA_STM32_VERIFY &&
+                fpga.action != FPGA_XFLASH_VERIFY;
     } else if (fpga.has_result && esp_timer_get_time() - fpga.result_time <
             FPGA_RESULT_MS * 1000LL) {
         if (fpga.result.error == 0) {

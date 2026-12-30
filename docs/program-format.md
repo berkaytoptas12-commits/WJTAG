@@ -13,7 +13,7 @@ in bit 0 of byte 0.
 |---|---|---|
 | 0 | 4 | `WJTG` |
 | 4 | 1 | version, 1 |
-| 5 | 1 | kind: 1 STAPL, 2 SVF, 3 firmware |
+| 5 | 1 | kind: 1 STAPL, 2 SVF, 3 firmware, 4 Xilinx flash |
 | 6 | 2 | number of STAPL actions |
 | 8 | 4 | size of the whole program; 0 in a stream |
 | 12 | 4 | CRC-32 of everything from offset 16; 0 in a stream |
@@ -21,7 +21,7 @@ in bit 0 of byte 0.
 | 24 | 8 | constant data: offset, length |
 | 32 | 8 | information for the web page (JSON): offset, length |
 | 40 | 4 | offset of the action table: one 32-bit code address per action |
-| 44 | 4 | STAPL: bits of Boolean variables |
+| 44 | 4 | STAPL: bits of Boolean variables; Xilinx flash: 1 if the design reads it with four lines |
 | 48 | 4 | STAPL: number of integer variables |
 | 52 | 4 | SVF: bytes of the longest scan segment |
 
@@ -31,6 +31,10 @@ A stream is a header, with only the last field used, followed directly by the op
 
 The code is a table of segments, three 32-bit numbers each: address, length and offset in the constant data.
 Addresses and lengths are multiples of 8, the addresses ascend and the segments do not overlap.
+
+## Xilinx flash
+
+The code are SVF operations that load the bridge design, the constant data is what goes into the flash from address 0.
 
 ## SVF operations
 

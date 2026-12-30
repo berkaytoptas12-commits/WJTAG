@@ -21,6 +21,7 @@
 #include "jtag_bus.h"
 #include "player.h"
 #include "stm32.h"
+#include "xflash.h"
 
 #define TASK_STACK      6144
 #define TASK_PRIORITY   4
@@ -103,7 +104,8 @@ static void check_image(void)
     if (image != NULL && player_check(image, partition->size, &size)) {
         const uint8_t kind = ((const player_header_t *)image)->kind;
         file = kind == PLAYER_STAPL ? FPGA_FILE_STAPL :
-                kind == PLAYER_SVF ? FPGA_FILE_SVF : FPGA_FILE_FIRMWARE;
+                kind == PLAYER_SVF ? FPGA_FILE_SVF :
+                kind == PLAYER_XFLASH ? FPGA_FILE_XFLASH : FPGA_FILE_FIRMWARE;
     } else if (image != NULL && directc_check_image(image, partition->size, &size)) {
         file = FPGA_FILE_DAT;
         directc_image_idcode(image, &idcode, &mask);
@@ -311,6 +313,12 @@ static fpga_result_t run_action(fpga_action_t action, uint32_t entry)
         return (fpga_result_t){ .error = r.error, .detail = r.detail,
                 .text = player_error_text(&r) };
     }
+    if (action == FPGA_XFLASH_PROGRAM || action == FPGA_XFLASH_VERIFY) {
+        const xflash_result_t r = xflash_run(action == FPGA_XFLASH_PROGRAM ?
+                XFLASH_PROGRAM : XFLASH_VERIFY, image, &player_callbacks);
+        return (fpga_result_t){ .error = r.error, .detail = (int32_t)r.detail,
+                .text = xflash_error_text(&r) };
+    }
     fpga_result_t result = { 0 };
     if (action == FPGA_IDENTIFY && identify_chain(&result))
         return result;
@@ -410,6 +418,9 @@ static bool file_fits(fpga_action_t action)
         case FPGA_STM32_PROGRAM:
         case FPGA_STM32_VERIFY:
             return image != NULL && status.file == FPGA_FILE_FIRMWARE;
+        case FPGA_XFLASH_PROGRAM:
+        case FPGA_XFLASH_VERIFY:
+            return image != NULL && status.file == FPGA_FILE_XFLASH;
         case FPGA_PLAY:
             return image != NULL && (status.file == FPGA_FILE_STAPL ||
                     status.file == FPGA_FILE_SVF);

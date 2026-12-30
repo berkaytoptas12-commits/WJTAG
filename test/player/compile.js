@@ -2,6 +2,7 @@
 // usage: node compile.js <file.svf> <output> [stream]
 //        node compile.js <file.stp|file.hex|file.elf|file.bit> <output>
 //        node compile.js <file.bin> <output> [address]
+//        node compile.js <file.bit|file.mcs> <output> <bridge.bit>   for the flash
 const fs = require('fs');
 const path = require('path');
 const loader = require('../../main/web/loader.js');
@@ -16,6 +17,7 @@ const loader = require('../../main/web/loader.js');
       fs.writeFileSync(output, Buffer.concat(parts));
     } else {
       const r = /\.svf$/i.test(input) ? await loader.compileSvf(chunks(), src.length, path.basename(input), 14 << 20)
+        : stream && fs.existsSync(stream) || /\.mcs$/i.test(input) ? await loader.compileFlash(src, path.basename(input), async () => new Uint8Array(fs.readFileSync(stream)))
         : /\.bit$/i.test(input) ? loader.compileBit(src, path.basename(input))
         : /\.(hex|bin|elf|axf)$/i.test(input) ? loader.compileFirmware(src, path.basename(input), stream && Number(stream))
         : loader.compileStapl(src, path.basename(input));

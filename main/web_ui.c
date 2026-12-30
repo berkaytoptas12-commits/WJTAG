@@ -3,12 +3,15 @@
  *
  *   GET  /              web page
  *   GET  /loader.js     SVF/STAPL compiler, used by the page
+ *   GET  /bridge?chip=xc7a35t   .bit file that connects the JTAG port of this
+ *                       FPGA to its flash
  *   GET  /api/status    JSON
  *   GET  /api/info      JSON about the stored file, unless it is .dat
  *   GET  /api/log?from= output from this offset
  *   POST /api/image     file as raw body: .dat, or compiled by loader.js
  *   POST /api/run?action=identify|device_info|program|verify|erase|play|stream
  *                        |stm32_identify|stm32_program|stm32_verify|stm32_erase
+ *                        |xflash_program|xflash_verify
  *                 &entry=<STAPL action> &spi=0|1 &khz=<TCK limit>
  *   POST /api/stream?n= piece number n of a streamed SVF program, if there is
  *                       room
@@ -44,6 +47,15 @@ extern const char index_html_end[] asm("_binary_index_html_end");
 extern const char loader_js_start[] asm("_binary_loader_js_start");
 extern const char loader_js_end[] asm("_binary_loader_js_end");
 
+// Bridge designs, see main/web/bridges. The same list as in loader.js.
+#define BRIDGES(X) \
+    X(xc7s25) X(xc7s50) X(xc7a12t) X(xc7a15t) X(xc7a25t) X(xc7a35t) X(xc7a50t) \
+    X(xc7a75t) X(xc7a100t) X(xc7a200t) X(xc7k70t) X(xc7k160t) X(xc7k325t)
+#define DECLARE(chip) \
+    extern const char chip##_start[] asm("_binary_" #chip "_bit_gz_start"); \
+    extern const char chip##_end[] asm("_binary_" #chip "_bit_gz_end");
+BRIDGES(DECLARE)
+
 static const char *const action_names[] = {
     [FPGA_IDENTIFY] = "identify",
     [FPGA_DEVICE_INFO] = "device_info",
@@ -56,6 +68,8 @@ static const char *const action_names[] = {
     [FPGA_STM32_PROGRAM] = "stm32_program",
     [FPGA_STM32_VERIFY] = "stm32_verify",
     [FPGA_STM32_ERASE] = "stm32_erase",
+    [FPGA_XFLASH_PROGRAM] = "xflash_program",
+    [FPGA_XFLASH_VERIFY] = "xflash_verify",
 };
 _Static_assert(sizeof(action_names) / sizeof(action_names[0]) == FPGA_ACTION_COUNT,
         "action_names");
@@ -100,6 +114,29 @@ static esp_err_t page_handler(httpd_req_t *req)
     return httpd_resp_send(req, start, end - start - 1);
 }
 
+static esp_err_t bridge_handler(httpd_req_t *req)
+{
+#define ENTRY(chip) { #chip, chip##_start, chip##_end },
+    static const struct {
+        const char *chip, *start, *end;
+    } bridges[] = { BRIDGES(ENTRY) };
+    char query[32], chip[16];
+
+    if (httpd_req_get_url_query_str(req, query, sizeof(query)) == ESP_OK &&
+        httpd_query_key_value(query, "chip", chip, sizeof(chip)) == ESP_OK) {
+        for (size_t i = 0; i < sizeof(bridges) / sizeof(bridges[0]); i++) {
+            if (strcmp(chip, bridges[i].chip) != 0)
+                continue;
+            httpd_resp_set_type(req, "application/octet-stream");
+            httpd_resp_set_hdr(req, "Content-Encoding", "gzip");
+            httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+            return httpd_resp_send(req, bridges[i].start,
+                    bridges[i].end - bridges[i].start);
+        }
+    }
+    return send_text(req, "404 Not Found", "Köprü yok");
+}
+
 static esp_err_t status_handler(httpd_req_t *req)
 {
     static const char *const states[] = {
@@ -113,6 +150,7 @@ static esp_err_t status_handler(httpd_req_t *req)
         [FPGA_FILE_STAPL] = "stapl",
         [FPGA_FILE_SVF] = "svf",
         [FPGA_FILE_FIRMWARE] = "firmware",
+        [FPGA_FILE_XFLASH] = "xflash",
     };
     fpga_status_t s;
     char json[704];
@@ -323,6 +361,7 @@ esp_err_t web_ui_start(void)
         { .uri = "/", .method = HTTP_GET, .handler = page_handler },
         { .uri = "/loader.js", .method = HTTP_GET, .handler = page_handler,
           .user_ctx = (void *)1 },
+        { .uri = "/bridge", .method = HTTP_GET, .handler = bridge_handler },
         { .uri = "/api/status", .method = HTTP_GET, .handler = status_handler },
         { .uri = "/api/info", .method = HTTP_GET, .handler = info_handler },
         { .uri = "/api/log", .method = HTTP_GET, .handler = log_handler },

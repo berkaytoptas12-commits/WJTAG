@@ -22,7 +22,7 @@ button, select, .pick { font:inherit; min-height:2.75rem; padding:0 .9rem; borde
 select { background:var(--card); min-width:0 }
 button.main { width:100%; min-height:3.25rem; font-size:1.1rem; font-weight:600; background:var(--accent); border-color:var(--accent); color:var(--card) }
 button.danger { color:var(--bad) }
-button:disabled, select:disabled, .base.off, .off { opacity:.45; cursor:default }
+button:disabled, select:disabled, .off { opacity:.45; cursor:default }
 :focus-visible, .pick:focus-within { outline:3px solid var(--accent); outline-offset:2px }
 .pick { display:flex; align-items:center; justify-content:center; text-align:center; min-height:3.25rem; border-style:dashed; border-width:2px; margin-bottom:.6rem }
 .pick.over { border-color:var(--accent); background:var(--bg) }
@@ -37,6 +37,8 @@ fieldset input:focus-visible + span { outline:3px solid var(--accent); outline-o
 #target { grid-template-columns:3.6rem 1fr 1fr; margin:0 }
 .base { display:flex; align-items:center; gap:.6rem; margin-top:.4rem; color:var(--muted) }
 #base { flex:1; min-width:0; min-height:2.5rem; font:1rem ui-monospace, Consolas, monospace; color:var(--text); background:var(--card); border:1px solid var(--line); border-radius:.4rem; padding:0 .7rem }
+#where { grid-template-columns:3.6rem 1fr 1fr; margin:.4rem 0 0 } #where span { min-height:2.5rem }
+body[data-target=fpga] .for-stm32, body[data-target=stm32] .for-fpga { display:none }
 #used { min-height:2.9em }
 .buttons { display:grid; grid-template-columns:1fr 1fr; gap:.5rem; margin-top:.5rem }
 #others { display:grid; grid-template-columns:1fr auto; gap:.5rem; margin-top:.5rem }
@@ -90,9 +92,14 @@ progress { width:100%; height:.75rem; accent-color:var(--accent) }
 
 <section id="drop">
 <h2>Dosya</h2>
-<label class="pick" id="pick"><input type="file" id="file" class="hidden-input" accept=".dat,.bit,.stp,.stapl,.jam,.svf,.hex,.ihex,.bin,.elf,.axf"><span>Dosya seç veya buraya bırak</span></label>
+<label class="pick" id="pick"><input type="file" id="file" class="hidden-input" accept=".dat,.bit,.mcs,.stp,.stapl,.jam,.svf,.hex,.ihex,.bin,.elf,.axf"><span>Dosya seç veya buraya bırak</span></label>
 <p id="image">Durum okunuyor…</p>
-<label class="base">.bin adresi <input id="base" value="0x08000000" spellcheck="false" autocomplete="off"></label>
+<label class="base for-stm32">.bin adresi <input id="base" value="0x08000000" spellcheck="false" autocomplete="off"></label>
+<fieldset id="where" class="for-fpga"><legend class="hidden-input">Xilinx tasarımı nereye yazılsın</legend>
+<b>Xilinx</b>
+<label><input type="radio" name="where" value="fpga" checked><span>Geçici</span></label>
+<label><input type="radio" name="where" value="flash"><span>Kalıcı</span></label>
+</fieldset>
 </section>
 
 <section>
@@ -138,8 +145,10 @@ progress { width:100%; height:.75rem; accent-color:var(--accent) }
 <script>
 const $ = id => document.getElementById(id);
 const NAMES = {identify:'FPGA aranıyor', device_info:'Bilgi okunuyor', program:'FPGA programlanıyor', verify:'Doğrulanıyor', erase:'Siliniyor', play:'Çalışıyor', stream:'Çalışıyor',
+  xflash_program:'Flash\'a yazılıyor', xflash_verify:'Flash karşılaştırılıyor',
   stm32_identify:'STM32 aranıyor', stm32_program:'STM32 programlanıyor', stm32_verify:'Doğrulanıyor', stm32_erase:'Siliniyor'};
 const DONE = {program:'FPGA programlandı.', verify:'Doğrulandı: FPGA, karttaki dosyayla aynı.', erase:'FPGA silindi.', info:'Bilgi okundu: kartın çıktısında.', device_info:'Bilgi okundu: kartın çıktısında.',
+  xflash_program:'Flash\'a yazıldı ve FPGA flash\'tan başladı.', xflash_verify:'Doğrulandı: flash, karttaki dosyayla aynı. FPGA flash\'tan yeniden başladı.',
   stm32_program:'STM32 programlandı.', stm32_verify:'Doğrulandı: STM32, karttaki dosyayla aynı.', stm32_erase:'STM32 silindi.'};
 const RAN = 'Başarılı: dosya sonuna kadar çalıştı.';
 // What to do about an error, by the text from the board.
@@ -151,13 +160,23 @@ const HINTS = {
   'Okuma koruması açık':'Çip kilitli. Kilidi STM32CubeProgrammer ile kaldırabilirsin, bu işlem flash\'ı siler.',
   'Yazma koruması açık':'Korumayı STM32CubeProgrammer ile kaldır.',
   'Dosya flash\'a sığmıyor':'Dosya bu çip için büyük veya adresi yanlış.'};
-const KINDS = {dat:'DAT', stapl:'STAPL', svf:'SVF'};
+const FLASH_HINTS = {
+  'Köprü yüklenemedi':'Kabloları kısalt, GND\'yi kontrol et veya hızı düşür.',
+  'Flash bulunamadı':'FPGA\'nın yanında SPI flash olmayabilir ya da başka pinlere bağlı.',
+  'Dosya flash\'a sığmıyor':'Vivado\'da sıkıştırmayı açmayı dene (BITSTREAM.GENERAL.COMPRESS).',
+  'Flash yazma korumalı':'Korumayı Vivado ile kaldır.',
+  'Doğrulama başarısız':'Kabloları kısalt veya hızı düşür, yeniden yaz.',
+  'İptal edildi':'Flash\'ta yarım bir tasarım var, yeniden yaz.',
+  'FPGA flash\'tan başlamadı':'Dosya flash\'a doğru yazıldı. Karttaki mod jumper\'larını SPI\'ya ayarla, sonra FPGA kartının gücünü kapatıp aç.'};
+const plain = action => action.replace(/^(stm32|xflash)_/, '');
+const KINDS = {dat:'DAT', stapl:'STAPL', svf:'SVF', xflash:'kalıcı'};
 const worker = new Worker('/loader.js');
 
 let status = null, info = null;     // Last answers of the board.
 let offline = false;
 let working = null;                 // Upload, or a streamed SVF file.
 let streamFile = null, streamInfo = null;   // SVF or BIT that does not fit on the board.
+let lastFile = null;                // To load it again for the other place.
 let fileName = '';                  // Known only if loaded from this page.
 let plan = [], goal = '';           // Steps still to run, and what to say after the last.
 let current = null;                 // Step that this page started.
@@ -176,7 +195,7 @@ const isBusy = () => !status || offline || !!working || starting || !!current ||
 // --- What the buttons do. They are the same for every kind of file. ---------
 
 // About a Xilinx .bit file, which the board sees as SVF.
-function bitFile() { const i = streamFile ? streamInfo : info; return i && i.format === 'BIT' ? i : null; }
+function bitFile() { const i = streamFile ? streamInfo : info; return i && i.kind === 'svf' && i.format === 'BIT' ? i : null; }
 // By the step where the player stopped, see BIT_STEP in loader.js.
 const BIT_ERRORS = [,
   () => `Dosya ${bitFile().device} için, bağlı çip farklı veya yanıt vermiyor. FPGA'ya bir şey yazılmadı.`,
@@ -208,6 +227,9 @@ function command(name) {
       return {ask, goal: verify ? 'Başarılı: FPGA programlandı ve doğrulandı.' : 'Başarılı: FPGA programlandı.',
         steps:[{...stapl('PROGRAM'), stage:'program'}, ...(verify ? [{...verify, stage:'verify'}] : [])]};
     }
+    if (k === 'xflash' && info) return {goal:`Başarılı: ${info.device} tasarımı kalıcı yazıldı ve FPGA flash'tan başladı.`,
+      steps:[{action:'identify', stage:'identify'}, {action:'xflash_program', stage:'program'}],
+      ask:`${file} FPGA'nın yanındaki flash'a kalıcı yazılsın mı?\n\nFlash'taki eski tasarım silinir. Bitene kadar iki kartın da beslemesini kesme.`};
     const bit = bitFile();
     if (bit && (k === 'svf' || k === 'stream')) return {goal:`Başarılı: ${bit.device} programlandı ve çalışıyor. Güç kesilince silinir.`,
       steps:[{action:'identify', stage:'identify'}, {action: k === 'svf' ? 'play' : 'stream', entry:0, stage:'program'}],
@@ -221,6 +243,7 @@ function command(name) {
     return a ? {steps:[a], ask: /^(READ|VERIFY|CHECK)/.test(a.name) ? '' : `${a.name} işlemi çalıştırılsın mı?\n\nFPGA'daki tasarım değişebilir.`} : null;
   }
   if (dat) step = {action: name === 'info' ? 'device_info' : name};
+  else if (k === 'xflash' && name === 'verify') return {steps:[{action:'xflash_verify', stage:'verify'}]};
   else if (k === 'stapl') step = stapl(own);
   if (!step) return null;
   step.stage = name;
@@ -241,6 +264,7 @@ function stm32Command(name) {
 function stageList() {
   if (isStm32()) return [['file', 'Dosya'], ['identify', 'STM32'], ['program', 'Programlama'], ['verify', 'Doğrulama']];
   const k = kind();
+  if (k === 'xflash') return [['file', 'Dosya'], ['identify', 'FPGA'], ['program', 'Flash\'a yazma']];
   if (bitFile()) return [['file', 'Dosya'], ['identify', 'FPGA'], ['program', 'Programlama']];
   if (k === 'svf' || k === 'stream') return [['file', 'Dosya'], ['program', 'Çalıştırma']];
   if (k === 'stapl') return [['file', 'Dosya'], ['program', 'Programlama'], ...(stapl('VERIFY') ? [['verify', 'Doğrulama']] : [])];
@@ -256,7 +280,7 @@ function describe() {
   if (targetOf(f.kind) !== document.body.dataset.target) return `Karttaki dosya ${isStm32() ? 'FPGA' : 'STM32'} için: ${fileName || info && info.name || KINDS[f.kind]}. Yeni bir dosya yükle veya hedefi değiştir.`;
   if (f.kind === 'firmware') return `Kartta: ${fileName || info && info.name || 'program'}` + (info ? `, ${info.format}, ${(info.bytes / 1024).toLocaleString('tr', {maximumFractionDigits: 1})} KB, adres 0x${info.start.toString(16).toUpperCase().padStart(8, '0')}` : '');
   const about = f.kind === 'dat' ? [megabytes(f.size), `IDCODE ${f.idcode}`]
-    : info ? [info.device, info.design && `tasarım ${info.design}`, info.date, info.idcode && !bitFile() && `IDCODE ${info.idcode}`] : [megabytes(f.size)];
+    : info ? [info.device, info.design && `tasarım ${info.design}`, info.date, info.idcode && !bitFile() && f.kind !== 'xflash' && `IDCODE ${info.idcode}`] : [megabytes(f.size)];
   return `Kartta: ${[fileName || info && info.name, bitFile() ? 'BIT' : KINDS[f.kind], ...about].filter(Boolean).join(', ')}`;
 }
 
@@ -277,7 +301,7 @@ function render() {
 
   const mine = targetOf(kind()) === document.body.dataset.target, k = mine ? kind() : 'none', running = s.state === 'running';
   $('image').textContent = working && working.upload ? `${working.name} karta yükleniyor…` : describe();
-  document.querySelector('[data-command=main]').textContent = bitFile() && mine ? 'Programla' : k === 'svf' ? 'Çalıştır' : k === 'stream' ? 'Gönder ve çalıştır'
+  document.querySelector('[data-command=main]').textContent = k === 'xflash' ? 'Kalıcı yaz' : bitFile() && mine ? 'Programla' : k === 'svf' ? 'Çalıştır' : k === 'stream' ? 'Gönder ve çalıştır'
     : k === 'stapl' && !stapl('VERIFY') ? 'Programla' : 'Programla ve doğrula';
 
   const rest = k === 'stapl' && info && info.actions ? info.actions.filter(a => !['PROGRAM', 'VERIFY', 'DEVICE_INFO', 'ERASE'].includes(a.name)) : [];
@@ -289,7 +313,7 @@ function render() {
   }
 
   // Which step the board is in
-  const now = working && working.upload ? 'file' : current ? current.stage : running && ['identify', 'program', 'verify'].includes(s.action.replace('stm32_', '')) ? s.action.replace('stm32_', '') : '';
+  const now = working && working.upload ? 'file' : current ? current.stage : running && ['identify', 'program', 'verify'].includes(plain(s.action)) ? plain(s.action) : '';
   const list = stageList().map(([id, name]) => {
     const state = id === now ? 'now' : id === 'file' ? (k === 'none' ? '' : 'ok') : stages[id] || '';
     const note = id === 'file' ? {now:'yükleniyor', ok: k === 'stream' ? 'bilgisayarda' : 'kartta'}[state]
@@ -312,7 +336,7 @@ function render() {
   else if (asked && u.khz < asked.khz) setText($('used'), `${speedText(asked)} hata verdi, ${speedText(u)} kullanıldı.`, 'warn');
   else setText($('used'), `Son işlemde kullanılan: ${speedText(u)}`);
 
-  $('cancel').classList.toggle('shown', running && (s.action === 'play' || s.action === 'stream'));
+  $('cancel').classList.toggle('shown', running && /^(play|stream|xflash_)/.test(s.action));
   $('time').textContent = current && current.since ? elapsed(current.since) : '';
   if (working && working.upload) return;      // Has its own progress.
   let text = '', look = '', percent = 0;
@@ -323,11 +347,11 @@ function render() {
   else if (message) { text = message.text; look = message.kind; percent = look === 'ok' ? 100 : 0; }
   else if (r) {
     const ok = r.error === 0;
-    const detail = !r.detail ? '' : s.action.startsWith('stm32') ? ', 0x' + (r.detail >>> 0).toString(16).toUpperCase().padStart(8, '0') : ', ' + r.detail;
+    const detail = !r.detail ? '' : /^(stm32|xflash)/.test(s.action) ? ', 0x' + (r.detail >>> 0).toString(16).toUpperCase().padStart(8, '0') : ', ' + r.detail;
     text = !ok ? `${r.text} (kod ${r.error}${detail})` : s.action === 'stm32_identify' ? `STM32 bulundu: ${r.chip}` : s.action === 'identify' ? `${r.chip && !r.chip.startsWith('Microchip') ? r.chip : 'FPGA'} bulundu: IDCODE ${r.idcode}` : DONE[s.action] || (bitFile() && s.action === 'play' ? `${bitFile().device} programlandı ve çalışıyor. Güç kesilince silinir.` : r.text);
     if (!ok && r.error === 3 && (s.action === 'play' || s.action === 'stream') && bitFile() && BIT_ERRORS[r.detail]) text = BIT_ERRORS[r.detail]();
     else if (!ok && r.text === 'FPGA bulunamadı') text += `. Okunan değer ${r.idcode}. Kabloları, FPGA beslemesini ve TRST hattını kontrol et.`;
-    else if (!ok) text += '. ' + (HINTS[r.text] || 'Ayrıntı kartın çıktısında.');
+    else if (!ok) text += '. ' + ((s.action.startsWith('xflash') ? FLASH_HINTS : HINTS)[r.text] || 'Ayrıntı kartın çıktısında.');
     look = ok ? 'ok' : 'bad'; percent = s.percent;
   } else text = k === 'none' ? 'Başlamak için hedefi ve bir dosya seç.' : 'Hazır.';
   if (offline) { text = 'Karta ulaşılamıyor. Wi-Fi bağlantısını kontrol et.' + (current && current.action !== 'stream' ? ' Başlamış işlem kartta sürer: ekranına bak.' : ''); look = 'bad'; }
@@ -414,7 +438,7 @@ function settle(s) {
   if (!r) return;
   const ok = r.error === 0, stm32 = s.action.startsWith('stm32');
   if (!c) setTarget(stm32 ? 'stm32' : 'fpga');
-  const stage = c ? c.stage : s.action === 'play' || s.action === 'stream' ? '' : s.action.replace('stm32_', '');
+  const stage = c ? c.stage : s.action === 'play' || s.action === 'stream' ? '' : plain(s.action);
   if (stage) stages[stage] = ok ? 'ok' : 'bad';
   if (stm32) { fpga = r.chip.split(',')[0]; if (ok) stages.identify = 'ok'; }
   else if (s.action === 'identify') fpga = ok ? r.idcode : '';
@@ -422,10 +446,10 @@ function settle(s) {
   if (stage === 'erase' && ok) stages.program = stages.verify = '';
   if (!ok) { plan = []; return; }
   // The first digit is the revision of the chip.
-  const wanted = bitFile() ? bitFile().idcode : s.file.idcode;
+  const xilinx = bitFile() || (s.file.kind === 'xflash' && info), wanted = xilinx ? xilinx.idcode : s.file.idcode;
   if (plan.length && s.action === 'identify' && r.idcode.slice(1) !== wanted.slice(1)) {
     plan = []; stages.identify = 'bad';
-    say(`Dosya başka bir FPGA için: dosyada ${bitFile() ? bitFile().device + ', ' : ''}${wanted}, bağlı olan ${r.idcode}. FPGA'ya bir şey yazılmadı.`, 'bad');
+    say(`Dosya başka bir FPGA için: dosyada ${xilinx ? xilinx.device + ', ' : ''}${wanted}, bağlı olan ${r.idcode}. FPGA'ya bir şey yazılmadı.`, 'bad');
   } else if (plan.length) start(plan.shift());
   else if (c && (goal || DONE[s.action] || DONE[stage])) say(goal || DONE[s.action] || DONE[stage], 'ok');
 }
@@ -467,21 +491,23 @@ function run(name) {
 
 function fail(text) { working = null; say(text, 'bad'); render(); }
 
+const permanent = () => document.querySelector('[name=where]:checked').value === 'flash';
+
 function upload(f) {
   if (!f || isBusy()) return;
   const max = status.file.max;
   streamFile = streamInfo = null; message = null; stages = {}; fileName = '';
-  if (/\.mcs$/i.test(f.name)) return fail('MCS dosyası kalıcı flash içindir, sayfadan yüklenmez. FPGA\'ya yüklemek için .bit dosyasını seç.');
-  if (!/\.(dat|bit|stp|stapl|jam|svf|hex|ihex|bin|elf|axf)$/i.test(f.name)) return fail('Bu dosya türü tanınmıyor. FPGA: .dat, .bit, .stp, .svf. STM32: .hex, .elf, .bin.');
+  if (!/\.(dat|bit|mcs|stp|stapl|jam|svf|hex|ihex|bin|elf|axf)$/i.test(f.name)) return fail('Bu dosya türü tanınmıyor. FPGA: .dat, .bit, .stp, .svf. STM32: .hex, .elf, .bin.');
   setTarget(/\.(hex|ihex|bin|elf|axf)$/i.test(f.name) ? 'stm32' : 'fpga');
   const address = Number($('base').value.trim());
   if (/\.bin$/i.test(f.name) && !(/^0x[0-9a-f]{1,8}$/i.test($('base').value.trim()) && address % 8 === 0))
     return fail('BIN adresi 0x08000000 gibi, 8\'in katı bir sayı olmalı.');
+  lastFile = f;
   working = {upload:true, name:f.name, file:f};
   clearLog(); $('bar').value = 0; render();
   if (/\.dat$/i.test(f.name)) return f.size > max ? fail('Dosya karta sığmıyor.') : send(f);
   setText($('result'), 'Dosya çözümleniyor…');
-  worker.postMessage({compile: f, limit: max, address});
+  worker.postMessage({compile: f, limit: max, address, permanent: /\.bit$/i.test(f.name) && permanent()});
 }
 
 function send(body) {
@@ -510,7 +536,7 @@ worker.onmessage = e => {
   else if (m.error && working && working.stream) { fail(m.error); cancel(); }
   else if (m.error) fail(m.error);
   else if (m.tooLarge) {
-    if (/\.(svf|bit)$/i.test(working.name)) { streamFile = working.file; streamInfo = m.info || null; working = null; say('Dosya çalıştırılmaya hazır.', 'ok'); render(); }
+    if (/\.(svf|bit)$/i.test(working.name) && !(m.info && m.info.kind === 'xflash')) { streamFile = working.file; streamInfo = m.info || null; working = null; say('Dosya çalıştırılmaya hazır.', 'ok'); render(); }
     else fail('Dosya karta sığmıyor.');
   } else if (m.data) send(m.data);
 };
@@ -543,6 +569,12 @@ $('address').textContent = location.host;
 const before = document.querySelector(`[name=speed][value="${saved('hiz')}"]`);
 if (before) before.checked = true;
 $('speed').onchange = e => { lastSpeed = null; save('hiz', e.target.value); render(); };
+if (saved('kalici') === '1') document.querySelector('[name=where][value=flash]').checked = true;
+$('where').onchange = () => {         // The board needs another program for the other place.
+  save('kalici', permanent() ? '1' : '0');
+  if (lastFile && /\.bit$/i.test(lastFile.name) && fileName === lastFile.name) upload(lastFile);
+  else if (status && (bitFile() || status.file.kind === 'xflash')) { say('Seçimin yeni dosya için geçerli. Bu tasarım için dosyayı yeniden bırak.', 'warn'); render(); }
+};
 $('base').value = saved('adres') || '0x08000000';
 $('base').onchange = () => save('adres', $('base').value.trim());
 $('target').onchange = e => { setTarget(e.target.value); save('hedef', e.target.value); message = null; lastSpeed = null; render(); };
