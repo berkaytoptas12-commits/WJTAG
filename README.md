@@ -6,7 +6,7 @@ ekranda görünür. İki kullanım yolu var: tarayıcıda <http://wjtag.local> s
 | Hedef | Web sayfası | OpenOCD |
 |---|---|---|
 | **Microchip PolarFire** (MPF300T) | DAT, STAPL, SVF | DAT (`host/polarfire.cfg`) |
-| **Xilinx** 7 serisi ve diğerleri | SVF | BIT, kalıcı flash için BIN (`host/xilinx.cfg`) |
+| **Xilinx** 7 serisi, UltraScale | BIT, SVF | BIT, kalıcı flash için BIN (`host/xilinx.cfg`) |
 | **STM32** F1, F2, F3, F4, F7, G4, L4 | HEX, ELF, BIN | HEX, ELF, BIN, hata ayıklama |
 | **Diğer STM32'ler ve ARM işlemciler** (H7, L1, U5, H5, WB...) | – | HEX, ELF, BIN, hata ayıklama |
 | **Diğer FPGA ve CPLD'ler** (Intel, Lattice, Gowin...) | SVF, STAPL | Çipe göre |
@@ -103,11 +103,17 @@ ayarlarını siler ve yeni bir şifre üretilir. Dokunmatik sürümde (ESP32-S3-
    doğrular (STAPL'da PROGRAM, varsa VERIFY). MPF300 için birkaç dakika sürmesi beklenir (tahmin). Bu
    sırada beslemeyi kesme. Wi-Fi kopsa bile işlem sürer: dosya karttadır.
 
+**Xilinx** için aynı adımlar geçerlidir, dosya olarak Vivado'nun `.bit` dosyasını bırak. Kart çipi bulur, dosyanın o çip için
+olduğunu kontrol eder, yükler, CRC'ye ve DONE bitine bakar. Tasarım **güç kesilince silinir**; kalıcı yazmak için 5. bölümdeki
+`xilinx_flash` komutunu kullan. Desteklenenler: Spartan-7, Artix-7, Kintex-7, Virtex-7 ve tek parçalı Kintex/Virtex UltraScale
+çipleri. Zynq ve birden çok çipli zincirler sayfadan yüklenmez.
+
 ### Dosya türleri
 
 | Tür | Nasıl çalışır | MPF300 için |
 |---|---|---|
 | **DAT** | Microchip'in DirectC kodu kartta çalışır | **Önerilen.** Yaklaşık 9 MB, karta sığar |
+| **BIT** | Tarayıcı derler, kart çalıştırır | Yalnızca Xilinx |
 | **STAPL** (`.stp`) | Tarayıcı derler, kart çalıştırır. Düğmeler dosyadaki PROGRAM, VERIFY, DEVICE_INFO ve ERASE işlemlerini çalıştırır, kalanlar listededir | Metin olarak sığmaz, derlenince yaklaşık 9 MB olur ve sığar |
 | **SVF** | Tarayıcı derler | Sığmaz: çalışırken bilgisayardan gönderilir. Wi-Fi 25 saniyeden uzun koparsa yarıda kalır |
 
@@ -204,6 +210,8 @@ bir gidiş-dönüş gerekir: MPF300'de yaklaşık bir saat (emülatör ölçüm�
 `program` veya `flash` komutu yoktur.
 
 ### Xilinx'i OpenOCD ile programlama
+
+`.bit` dosyasını web sayfasından da yükleyebilirsin. OpenOCD, kalıcı flash'a yazmak ve otomatikleştirmek için gerekir.
 
 ```bash
 openocd -f host/xilinx.cfg -c "xilinx_identify"
@@ -316,7 +324,8 @@ test/stm32/run_tests.sh
 ```
 
 STM32 programlayıcısını (`components/stm32`) ve HEX/ELF/BIN dönüştürücüsünü 33 çip türünde sınar. Sanal STM32'nin
-kendisi de OpenOCD'nin sürücüleriyle sınanır: `test/stm32/openocd_check.sh <openocd> <tcl klasörü>`. Xilinx komutları için: `test/xilinx/openocd_check.sh`.
+kendisi de OpenOCD'nin sürücüleriyle sınanır: `test/stm32/openocd_check.sh <openocd> <tcl klasörü>`. `test/xilinx/run_tests.sh` BIT
+dosyalarını, `test/xilinx/openocd_check.sh` Xilinx'in OpenOCD komutlarını sınar.
 
 ## Kaynak ve lisans
 

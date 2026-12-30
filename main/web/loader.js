@@ -992,7 +992,8 @@ class SvfCompiler {
     this.out.number(cycles); this.out.number(us);
   }
 
-  scan(ir, parts) {
+  // sent(share) is called after every segment.
+  scan(ir, parts, sent) {
     const tdi = join(parts.map(p => ({bits: p.bits, data: p.tdi.data})));
     const compare = parts.some(p => p.tdo);
     const tdo = compare && join(parts.map(p => p.tdo || zeros(p.bits)));
@@ -1022,6 +1023,7 @@ class SvfCompiler {
       this.out.data(tdi.data.subarray(at, end));
       if (flags & SCAN.TDO) this.out.data(t);
       if (flags & SCAN.MASK) this.out.data(m);
+      if (sent) sent(end / tdi.data.length);
     }
   }
 }
@@ -1058,8 +1060,105 @@ async function compileSvf(chunks, size, name, limit) {
   const code = new Uint8Array(total);
   let at = 0;
   for (const p of parts) { code.set(p, at); at += p.length; }
-  const info = {kind: 'svf', name, actions: [{name: 'PLAY', text: ''}]};
+  return svfProgram(code, {name});
+}
+
+function svfProgram(code, about) {
+  const info = {kind: 'svf', ...about, actions: [{name: 'PLAY', text: ''}]};
   return {info, data: program(KIND_SVF, code, new Uint8Array(0), info, [], {scanBytes: SEGMENT_BYTES})};
+}
+
+// --- Xilinx .bit files ------------------------------------------------------
+// Become the same operations as an SVF file: the JTAG configuration sequence of
+// UG470 (7 series) and UG570 (UltraScale). For one FPGA alone in the chain,
+// with an instruction register of 6 bits.
+
+// IDCODE without the revision
+const XILINX = {
+  0x3622093: 'XC7S6', 0x3620093: 'XC7S15', 0x37C4093: 'XC7S25', 0x362F093: 'XC7S50', 0x37C8093: 'XC7S75', 0x37C7093: 'XC7S100',
+  0x37C3093: 'XC7A12T', 0x362E093: 'XC7A15T', 0x37C2093: 'XC7A25T', 0x362D093: 'XC7A35T', 0x362C093: 'XC7A50T', 0x3632093: 'XC7A75T',
+  0x3631093: 'XC7A100T', 0x3636093: 'XC7A200T', 0x3647093: 'XC7K70T', 0x364C093: 'XC7K160T', 0x3651093: 'XC7K325T', 0x3747093: 'XC7K355T',
+  0x3656093: 'XC7K410T', 0x3752093: 'XC7K420T', 0x3751093: 'XC7K480T', 0x3671093: 'XC7V585T', 0x3667093: 'XC7VX330T', 0x3682093: 'XC7VX415T',
+  0x3687093: 'XC7VX485T', 0x3692093: 'XC7VX550T', 0x3691093: 'XC7VX690T', 0x3696093: 'XC7VX980T',
+  0x3824093: 'XCKU025', 0x3823093: 'XCKU035', 0x3822093: 'XCKU040', 0x3919093: 'XCKU060', 0x3844093: 'XCKU095',
+  0x4A63093: 'XCKU3P', 0x4A62093: 'XCKU5P', 0x484A093: 'XCKU9P', 0x4A4E093: 'XCKU11P', 0x4A52093: 'XCKU13P', 0x4A56093: 'XCKU15P',
+  0x3939093: 'XCVU065', 0x3843093: 'XCVU080', 0x3842093: 'XCVU095', 0x4B39093: 'XCVU3P',
+};
+// The page explains a failure by the "line" where the player stopped.
+const BIT_STEP = {IDCODE: 1, INIT: 2, DATA: 3, CRC: 4, DONE: 5};
+
+function parseBit(src) {
+  const wrong = () => new FileError('bu bir Xilinx .bit dosyası değil');
+  if (src.length < 64 || src[0] !== 0 || src[1] !== 9 || src[13] !== 0x61) throw wrong();
+  const fields = {}, view = new DataView(src.buffer, src.byteOffset, src.length);
+  let at = 13;
+  for (const tag of 'abcd') {
+    if (at + 3 > src.length || src[at] !== tag.charCodeAt(0)) throw wrong();
+    const length = view.getUint16(at + 1);
+    if (at + 3 + length > src.length) throw wrong();
+    fields[tag] = new TextDecoder('latin1').decode(src.subarray(at + 3, at + 3 + length)).replace(/\0.*$/s, '');
+    at += 3 + length;
+  }
+  if (at + 5 > src.length || src[at] !== 0x65) throw wrong();
+  const length = view.getUint32(at + 1), data = src.subarray(at + 5, at + 5 + length);
+  if (data.length !== length || length === 0) throw new FileError('.bit dosyası yarım');
+  if (/PARTIAL=TRUE/i.test(fields.a)) throw new FileError('bu kısmi (partial) bir bitstream, tek başına yüklenemez');
+
+  // The IDCODE that the bitstream itself checks: in front of the frame data.
+  const words = new DataView(data.buffer, data.byteOffset, data.length), end = Math.min(length - 8, 8192);
+  let idcode = 0, sync = 0;
+  while (sync < end && words.getUint32(sync) !== 0xAA995566) sync++;
+  for (let i = sync + 4; i < end && !idcode && words.getUint32(i) !== 0x30004000; i += 4)
+    if (words.getUint32(i) === 0x30018001) idcode = words.getUint32(i + 4) & 0x0fffffff;
+  const part = fields.b.toLowerCase().replace(/^xc/, '');
+  if (!idcode) // Encrypted: by the name.
+    for (const id in XILINX) if (part.startsWith(XILINX[id].slice(2).toLowerCase())) idcode = Number(id);
+  if (!XILINX[idcode]) throw new FileError(`${fields.b} sayfadan yüklenemiyor. OpenOCD ile dene (host/xilinx.cfg)`);
+  return {data, idcode, chip: XILINX[idcode], design: fields.a.split(';')[0], date: `${fields.c} ${fields.d}`.trim()};
+}
+
+function compileBit(src, name) {
+  const b = parseBit(src), c = new SvfCompiler(), IDLE = 1, reverse = new Uint8Array(256);
+  for (let i = 0; i < 256; i++) for (let k = 0; k < 8; k++) if (i >> k & 1) reverse[i] |= 128 >> k;
+  // Configuration data goes most significant bit first.
+  const config = bytes => ({bits: bytes.length * 8, data: Uint8Array.from(bytes, x => reverse[x])});
+  const words = (...w) => config(w.flatMap(x => [x >>> 24, x >>> 16 & 255, x >>> 8 & 255, x & 255]));
+  const number = (bits, v) => ({bits, data: Uint8Array.from({length: Math.ceil(bits / 8)}, (_, i) => v >>> 8 * i & 255)});
+  const scan = (ir, tdi, tdo, mask, sent) => c.scan(ir, [{bits: tdi.bits, tdi, tdo, mask: mask || zeros(tdi.bits)}], sent);
+  const instruction = (v, tdo, mask) => scan(true, number(6, v), tdo === undefined ? null : number(6, tdo), mask === undefined ? null : number(6, mask));
+  const step = n => { c.start = BIT_STEP[n]; };
+  const reset = () => { c.out.byte(SVF.STATE); c.out.byte(0); };
+  const run = (cycles, us) => { c.out.byte(SVF.RUN); c.out.byte(IDLE); c.out.byte(IDLE); c.out.number(cycles); c.out.number(us); };
+
+  step('IDCODE');
+  reset();
+  instruction(0x09);
+  scan(false, number(32, 0), number(32, b.idcode), number(32, 0x0fffffff));
+  step('INIT');
+  instruction(0x0B);                    // JPROGRAM: clears the FPGA.
+  instruction(0x14);
+  run(10000, 100000);
+  instruction(0x14, 0x10, 0x30);        // INIT_COMPLETE, not DONE
+  step('DATA');
+  instruction(0x05);                    // CFG_IN
+  let percent = 0;
+  scan(false, config(b.data), null, null, share => { const p = Math.floor(share * 98); if (p !== percent) c.progress(percent = p); });
+  instruction(0x0C);                    // JSTART
+  run(2000, 100000);
+  step('CRC');
+  reset();
+  instruction(0x05);                    // Reads the status register
+  scan(false, words(0xffffffff, 0xAA995566, 0x20000000, 0x2800E001, 0x20000000, 0x20000000));
+  instruction(0x04);                    // CFG_OUT
+  scan(false, number(32, 0), number(32, 0), number(32, 0x80000000));   // Bit 0, which comes last: CRC error
+  instruction(0x05);
+  scan(false, words(0x30008001, 0x0000000D, 0x20000000, 0x20000000));  // DESYNC
+  step('DONE');
+  instruction(0x3F, 0x20, 0x20);
+  reset();
+  c.end();
+  return svfProgram(c.take(), {name, format: 'BIT', device: b.chip, design: b.design, date: b.date,
+    idcode: b.idcode.toString(16).toUpperCase().padStart(8, '0')});
 }
 
 // --- Programs for microcontrollers ------------------------------------------
@@ -1141,10 +1240,10 @@ function compileFirmware(src, name, address = FLASH_START) {
   return {info, data: program(KIND_FIRMWARE, table, data, info, [], {})};
 }
 
-if (typeof module !== 'undefined') module.exports = {compileFirmware, compileStapl, compileSvf, svfOperations, svfHeader, parseAca, FileError};
+if (typeof module !== 'undefined') module.exports = {compileBit, compileFirmware, compileStapl, compileSvf, svfOperations, svfHeader, parseAca, FileError};
 
 // --- Browser worker --------------------------------------------------------
-// {compile: File, limit, address} -> {info, data} | {tooLarge} | {error}
+// {compile: File, limit, address} -> {info, data} | {tooLarge, info} | {error}
 // {stream: File}, after the board has started the action "stream" -> {sent}
 // {stop: true} ends a stream.
 
@@ -1158,6 +1257,7 @@ async function* fileChunks(file) {
 }
 
 const PIECE = 16384;
+function bitOperations(src) { const d = compileBit(src, '').data, v = new DataView(d.buffer); return d.subarray(v.getUint32(16, true), v.getUint32(16, true) + v.getUint32(20, true)); }
 let stopped = false;
 
 async function sendStream(file) {
@@ -1194,7 +1294,8 @@ async function sendStream(file) {
   };
   const waiting = new Bytes();
   waiting.data(svfHeader());
-  for await (const part of svfOperations(fileChunks(file), file.size)) {
+  const operations = /\.bit$/i.test(file.name) ? [bitOperations(new Uint8Array(await file.arrayBuffer()))] : svfOperations(fileChunks(file), file.size);
+  for await (const part of operations) {
     waiting.data(part);
     while (waiting.length >= PIECE) {
       if (stopped || !await send(waiting.buf.slice(0, PIECE))) return;
@@ -1218,9 +1319,10 @@ if (typeof WorkerGlobalScope !== 'undefined' && self instanceof WorkerGlobalScop
       }
       const f = m.compile;
       const r = /\.svf$/i.test(f.name) ? await compileSvf(fileChunks(f), f.size, f.name, m.limit)
+        : /\.bit$/i.test(f.name) ? compileBit(new Uint8Array(await f.arrayBuffer()), f.name)
         : /\.(hex|ihex|bin|elf|axf)$/i.test(f.name) ? compileFirmware(new Uint8Array(await f.arrayBuffer()), f.name, m.address)
         : compileStapl(new Uint8Array(await f.arrayBuffer()), f.name);
-      if (!r || r.data.length > m.limit) self.postMessage({tooLarge: true});
+      if (!r || r.data.length > m.limit) self.postMessage({tooLarge: true, info: r && r.info});
       else self.postMessage(r, [r.data.buffer]);
     } catch (error) {
       if (!(error instanceof FileError)) console.error(error);

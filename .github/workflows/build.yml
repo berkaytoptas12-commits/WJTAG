@@ -19,6 +19,7 @@ jobs:
       - run: test/fpga/run_tests.sh "$RUNNER_TEMP/directc"
       - run: test/player/run_tests.sh
       - run: test/stm32/run_tests.sh
+      - run: test/xilinx/run_tests.sh
 
   firmware:
     name: Firmware (${{ matrix.board }})

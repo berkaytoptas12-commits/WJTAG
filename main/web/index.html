@@ -90,7 +90,7 @@ progress { width:100%; height:.75rem; accent-color:var(--accent) }
 
 <section id="drop">
 <h2>Dosya</h2>
-<label class="pick" id="pick"><input type="file" id="file" class="hidden-input" accept=".dat,.stp,.stapl,.jam,.svf,.hex,.ihex,.bin,.elf,.axf"><span>Dosya seç veya buraya bırak</span></label>
+<label class="pick" id="pick"><input type="file" id="file" class="hidden-input" accept=".dat,.bit,.stp,.stapl,.jam,.svf,.hex,.ihex,.bin,.elf,.axf"><span>Dosya seç veya buraya bırak</span></label>
 <p id="image">Durum okunuyor…</p>
 <label class="base">.bin adresi <input id="base" value="0x08000000" spellcheck="false" autocomplete="off"></label>
 </section>
@@ -157,7 +157,7 @@ const worker = new Worker('/loader.js');
 let status = null, info = null;     // Last answers of the board.
 let offline = false;
 let working = null;                 // Upload, or a streamed SVF file.
-let streamFile = null;              // SVF that does not fit on the board.
+let streamFile = null, streamInfo = null;   // SVF or BIT that does not fit on the board.
 let fileName = '';                  // Known only if loaded from this page.
 let plan = [], goal = '';           // Steps still to run, and what to say after the last.
 let current = null;                 // Step that this page started.
@@ -174,6 +174,16 @@ const say = (text, kind) => { message = {text, kind}; };
 const isBusy = () => !status || offline || !!working || starting || !!current || plan.length > 0 || status.state !== 'idle';
 
 // --- What the buttons do. They are the same for every kind of file. ---------
+
+// About a Xilinx .bit file, which the board sees as SVF.
+function bitFile() { const i = streamFile ? streamInfo : info; return i && i.format === 'BIT' ? i : null; }
+// By the step where the player stopped, see BIT_STEP in loader.js.
+const BIT_ERRORS = [,
+  () => `Dosya ${bitFile().device} için, bağlı çip farklı veya yanıt vermiyor. FPGA'ya bir şey yazılmadı.`,
+  () => 'FPGA temizlenmedi. Beslemesini ve yapılandırma ayarlarını kontrol et.',
+  () => 'Dosya kartta bozulmuş, yeniden yükle.',
+  () => 'FPGA\'ya bozuk veri ulaştı (CRC). Kabloları kısalt, ikinci bir GND bağla veya hızı düşür.',
+  () => 'Veri hatasız gitti ama FPGA çalışmaya başlamadı (DONE 0). Beslemesini ve tasarımın başlangıç ayarlarını kontrol et.'];
 
 function kind() { return streamFile ? 'stream' : status ? status.file.kind : 'none'; }
 
@@ -198,6 +208,10 @@ function command(name) {
       return {ask, goal: verify ? 'Başarılı: FPGA programlandı ve doğrulandı.' : 'Başarılı: FPGA programlandı.',
         steps:[{...stapl('PROGRAM'), stage:'program'}, ...(verify ? [{...verify, stage:'verify'}] : [])]};
     }
+    const bit = bitFile();
+    if (bit && (k === 'svf' || k === 'stream')) return {goal:`Başarılı: ${bit.device} programlandı ve çalışıyor. Güç kesilince silinir.`,
+      steps:[{action:'identify', stage:'identify'}, {action: k === 'svf' ? 'play' : 'stream', entry:0, stage:'program'}],
+      ask:`${file} FPGA'ya yüklensin mi?\n\nŞu an çalışan tasarım durur. Yeni tasarım güç kesilince silinir.${k === 'stream' ? ' Bitene kadar bu sayfayı kapatma.' : ''}`};
     if (k === 'svf') return {goal:RAN, steps:[{action:'play', entry:0, stage:'program'}], ask:`${file} çalıştırılsın mı?\n\nFPGA'daki tasarım değişebilir.`};
     if (k === 'stream') return {goal:RAN, steps:[{action:'stream', stage:'program'}], ask:`${file} çalıştırılsın mı?\n\nFPGA'daki tasarım değişebilir. Bitene kadar bu sayfayı kapatma.`};
     return null;
@@ -227,6 +241,7 @@ function stm32Command(name) {
 function stageList() {
   if (isStm32()) return [['file', 'Dosya'], ['identify', 'STM32'], ['program', 'Programlama'], ['verify', 'Doğrulama']];
   const k = kind();
+  if (bitFile()) return [['file', 'Dosya'], ['identify', 'FPGA'], ['program', 'Programlama']];
   if (k === 'svf' || k === 'stream') return [['file', 'Dosya'], ['program', 'Çalıştırma']];
   if (k === 'stapl') return [['file', 'Dosya'], ['program', 'Programlama'], ...(stapl('VERIFY') ? [['verify', 'Doğrulama']] : [])];
   return [['file', 'Dosya'], ['identify', 'FPGA'], ['program', 'Programlama'], ['verify', 'Doğrulama']];
@@ -237,12 +252,12 @@ function stageList() {
 function describe() {
   if (streamFile) return `${streamFile.name} (${megabytes(streamFile.size)}) karta sığmıyor. Çalışırken bilgisayardan gönderilecek.`;
   const f = status.file;
-  if (f.kind === 'none') return isStm32() ? 'Kartta dosya yok. Derleyicinden HEX, ELF veya BIN dosyası al.' : `Kartta dosya yok. MPF300 için Libero'dan DAT al. STAPL ve SVF de açılır.`;
+  if (f.kind === 'none') return isStm32() ? 'Kartta dosya yok. Derleyicinden HEX, ELF veya BIN dosyası al.' : `Kartta dosya yok. PolarFire: Libero'dan DAT. Xilinx: Vivado'dan BIT.`;
   if (targetOf(f.kind) !== document.body.dataset.target) return `Karttaki dosya ${isStm32() ? 'FPGA' : 'STM32'} için: ${fileName || info && info.name || KINDS[f.kind]}. Yeni bir dosya yükle veya hedefi değiştir.`;
   if (f.kind === 'firmware') return `Kartta: ${fileName || info && info.name || 'program'}` + (info ? `, ${info.format}, ${(info.bytes / 1024).toLocaleString('tr', {maximumFractionDigits: 1})} KB, adres 0x${info.start.toString(16).toUpperCase().padStart(8, '0')}` : '');
   const about = f.kind === 'dat' ? [megabytes(f.size), `IDCODE ${f.idcode}`]
-    : info ? [info.device, info.design && `tasarım ${info.design}`, info.date, info.idcode && `IDCODE ${info.idcode}`] : [megabytes(f.size)];
-  return `Kartta: ${[fileName || info && info.name, KINDS[f.kind], ...about].filter(Boolean).join(', ')}`;
+    : info ? [info.device, info.design && `tasarım ${info.design}`, info.date, info.idcode && !bitFile() && `IDCODE ${info.idcode}`] : [megabytes(f.size)];
+  return `Kartta: ${[fileName || info && info.name, bitFile() ? 'BIT' : KINDS[f.kind], ...about].filter(Boolean).join(', ')}`;
 }
 
 function setText(e, text, kind = '') {
@@ -262,7 +277,7 @@ function render() {
 
   const mine = targetOf(kind()) === document.body.dataset.target, k = mine ? kind() : 'none', running = s.state === 'running';
   $('image').textContent = working && working.upload ? `${working.name} karta yükleniyor…` : describe();
-  document.querySelector('[data-command=main]').textContent = k === 'svf' ? 'Çalıştır' : k === 'stream' ? 'Gönder ve çalıştır'
+  document.querySelector('[data-command=main]').textContent = bitFile() && mine ? 'Programla' : k === 'svf' ? 'Çalıştır' : k === 'stream' ? 'Gönder ve çalıştır'
     : k === 'stapl' && !stapl('VERIFY') ? 'Programla' : 'Programla ve doğrula';
 
   const rest = k === 'stapl' && info && info.actions ? info.actions.filter(a => !['PROGRAM', 'VERIFY', 'DEVICE_INFO', 'ERASE'].includes(a.name)) : [];
@@ -309,8 +324,9 @@ function render() {
   else if (r) {
     const ok = r.error === 0;
     const detail = !r.detail ? '' : s.action.startsWith('stm32') ? ', 0x' + (r.detail >>> 0).toString(16).toUpperCase().padStart(8, '0') : ', ' + r.detail;
-    text = !ok ? `${r.text} (kod ${r.error}${detail})` : s.action === 'stm32_identify' ? `STM32 bulundu: ${r.chip}` : s.action === 'identify' ? `${r.chip && !r.chip.startsWith('Microchip') ? r.chip : 'FPGA'} bulundu: IDCODE ${r.idcode}` : DONE[s.action] || r.text;
-    if (!ok && r.text === 'FPGA bulunamadı') text += `. Okunan değer ${r.idcode}. Kabloları, FPGA beslemesini ve TRST hattını kontrol et.`;
+    text = !ok ? `${r.text} (kod ${r.error}${detail})` : s.action === 'stm32_identify' ? `STM32 bulundu: ${r.chip}` : s.action === 'identify' ? `${r.chip && !r.chip.startsWith('Microchip') ? r.chip : 'FPGA'} bulundu: IDCODE ${r.idcode}` : DONE[s.action] || (bitFile() && s.action === 'play' ? `${bitFile().device} programlandı ve çalışıyor. Güç kesilince silinir.` : r.text);
+    if (!ok && r.error === 3 && (s.action === 'play' || s.action === 'stream') && bitFile() && BIT_ERRORS[r.detail]) text = BIT_ERRORS[r.detail]();
+    else if (!ok && r.text === 'FPGA bulunamadı') text += `. Okunan değer ${r.idcode}. Kabloları, FPGA beslemesini ve TRST hattını kontrol et.`;
     else if (!ok) text += '. ' + (HINTS[r.text] || 'Ayrıntı kartın çıktısında.');
     look = ok ? 'ok' : 'bad'; percent = s.percent;
   } else text = k === 'none' ? 'Başlamak için hedefi ve bir dosya seç.' : 'Hazır.';
@@ -406,9 +422,10 @@ function settle(s) {
   if (stage === 'erase' && ok) stages.program = stages.verify = '';
   if (!ok) { plan = []; return; }
   // The first digit is the revision of the chip.
-  if (plan.length && s.action === 'identify' && r.idcode.slice(1) !== s.file.idcode.slice(1)) {
+  const wanted = bitFile() ? bitFile().idcode : s.file.idcode;
+  if (plan.length && s.action === 'identify' && r.idcode.slice(1) !== wanted.slice(1)) {
     plan = []; stages.identify = 'bad';
-    say(`Dosya başka bir FPGA için: dosyada ${s.file.idcode}, bağlı olan ${r.idcode}. FPGA'ya bir şey yazılmadı.`, 'bad');
+    say(`Dosya başka bir FPGA için: dosyada ${bitFile() ? bitFile().device + ', ' : ''}${wanted}, bağlı olan ${r.idcode}. FPGA'ya bir şey yazılmadı.`, 'bad');
   } else if (plan.length) start(plan.shift());
   else if (c && (goal || DONE[s.action] || DONE[stage])) say(goal || DONE[s.action] || DONE[stage], 'ok');
 }
@@ -453,9 +470,9 @@ function fail(text) { working = null; say(text, 'bad'); render(); }
 function upload(f) {
   if (!f || isBusy()) return;
   const max = status.file.max;
-  streamFile = null; message = null; stages = {}; fileName = '';
-  if (/\.(bit|mcs)$/i.test(f.name)) return fail('Xilinx .bit dosyası OpenOCD ile yüklenir (host/xilinx.cfg). Buradan yüklemek için Vivado\'dan SVF al.');
-  if (!/\.(dat|stp|stapl|jam|svf|hex|ihex|bin|elf|axf)$/i.test(f.name)) return fail('Bu dosya türü tanınmıyor. FPGA: .dat, .stp, .svf. STM32: .hex, .elf, .bin.');
+  streamFile = streamInfo = null; message = null; stages = {}; fileName = '';
+  if (/\.mcs$/i.test(f.name)) return fail('MCS dosyası kalıcı flash içindir, sayfadan yüklenmez. FPGA\'ya yüklemek için .bit dosyasını seç.');
+  if (!/\.(dat|bit|stp|stapl|jam|svf|hex|ihex|bin|elf|axf)$/i.test(f.name)) return fail('Bu dosya türü tanınmıyor. FPGA: .dat, .bit, .stp, .svf. STM32: .hex, .elf, .bin.');
   setTarget(/\.(hex|ihex|bin|elf|axf)$/i.test(f.name) ? 'stm32' : 'fpga');
   const address = Number($('base').value.trim());
   if (/\.bin$/i.test(f.name) && !(/^0x[0-9a-f]{1,8}$/i.test($('base').value.trim()) && address % 8 === 0))
@@ -493,7 +510,7 @@ worker.onmessage = e => {
   else if (m.error && working && working.stream) { fail(m.error); cancel(); }
   else if (m.error) fail(m.error);
   else if (m.tooLarge) {
-    if (/\.svf$/i.test(working.name)) { streamFile = working.file; working = null; say('Dosya çalıştırılmaya hazır.', 'ok'); render(); }
+    if (/\.(svf|bit)$/i.test(working.name)) { streamFile = working.file; streamInfo = m.info || null; working = null; say('Dosya çalıştırılmaya hazır.', 'ok'); render(); }
     else fail('Dosya karta sığmıyor.');
   } else if (m.data) send(m.data);
 };

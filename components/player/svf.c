@@ -125,7 +125,7 @@ player_result_t svf_run(const uint8_t *code, size_t code_len, uint32_t scan_byte
 			}
 		}
 		const uint8_t op = get_byte(&r);
-		if (in_scan && op != OP_SCAN)
+		if (in_scan && op != OP_SCAN && op != OP_PROGRESS)
 			break; /* Missing segment. */
 
 		if (op == OP_SCAN) {

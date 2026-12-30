@@ -21,19 +21,39 @@ uint64_t sim_spi_bits;
 static bool synced, started;
 static uint32_t window, bit_count, left, reg, answer, byte_now, byte_bits, start_clocks;
 static bool reading;
+static uint32_t crc;
+static uint64_t cleared_at;  /* us */
+#ifdef SIM_SPI_ELSEWHERE
+extern uint32_t sim_total_us;
+#endif
+
+/* CRC-32C over 32 data bits and 5 bits of register address, as the FPGA does. */
+static uint32_t next_crc(uint32_t address, uint32_t data, uint32_t before)
+{
+	uint64_t value = (uint64_t)address << 32 | data, c = before;
+	for (int i = 0; i < 37; i++, value >>= 1) {
+		if ((value ^ c) & 1) c ^= (uint64_t)0x82F63B78 << 1;
+		c >>= 1;
+	}
+	return c;
+}
 
 static uint32_t status_word(void)
 {
-	return (st.done ? 1u << 4 | 1u << 5 | 1u << 6 | 1u << 7 | 1u << 13 | 1u << 14 : 0) | 1u << 11 | 1u << 12 | (st.id_error ? 1u << 15 : 0) | 5u << 8;
+	return (st.done ? 1u << 4 | 1u << 5 | 1u << 6 | 1u << 7 | 1u << 13 | 1u << 14 : 0) | 1u << 11 | (st.crc_error ? 0 : 1u << 12) | (st.id_error ? 1u << 15 : 0) | 5u << 8 | st.crc_error;
 }
 
 static void config_word(uint32_t w)
 {
 	if (left > 0) {
 		left--;
+		if (st.done) { if (reg == 4 && (w & 31) == 13) synced = false; return; } /* Only the status is read then. */
+		if (reg == 0) { if (w == crc) st.crc_checks++; else st.crc_error = true; crc = 0; return; }
+		crc = next_crc(reg, w, crc);
+		if (reg == 4 && (w & 31) == 7) crc = 0;
 		if (reg == 2) st.frame_words++;
 		if (reg == 12 && (w ^ idcode) & 0x0FFFFFFF) st.id_error = true;
-		if (reg == 4 && (w & 31) == 5) { started = !st.id_error; start_clocks = 0; }
+		if (reg == 4 && (w & 31) == 5) { started = !st.id_error && !st.crc_error; start_clocks = 0; }
 		if (reg == 4 && (w & 31) == 13) synced = false;
 		return;
 	}
@@ -144,6 +164,7 @@ void xilinx_sim_reset(uint32_t id, bool with_flash)
 	free(st.flash);
 	memset(&st, 0, sizeof(st));
 	idcode = id;
+	st.clear_us = 5000;
 	if (with_flash) {
 		st.flash = malloc(XILINX_SIM_FLASH);
 		for (uint32_t i = 0; i < XILINX_SIM_FLASH; i++) st.flash[i] = i * 13;
@@ -155,7 +176,7 @@ xilinx_sim_state_t *xilinx_sim_state(void) { return &st; }
 
 static void shift_dr(bool tdi)
 {
-	if (ir == 5) { config_bit(tdi); dr = 0; return; }
+	if (ir == 5) { if (sim_total_us < cleared_at) PROBLEM("data before the FPGA is cleared"); config_bit(tdi); dr = 0; return; }
 	if (ir == 2 && st.done && st.flash) {
 		dr = bridge_bit;
 		if (bridge < 0) { if (tdi) { bridge = 0; bridge_left = 0; } }
@@ -175,11 +196,11 @@ static void rising_edge(void)
 	if (state == RTI && started && ++start_clocks >= 12) { st.done = true; started = false; }
 	state = next[state][tms];
 	if (state == TLR) ir = 9;
-	if (state == CAP_IR) ir_shift = 1 | 1u << 4 | (unsigned)st.done << 5;
+	if (state == CAP_IR) ir_shift = 1 | (sim_total_us >= cleared_at && !st.crc_error ? 1u << 4 : 0) | (unsigned)st.done << 5;
 	if (state == CAP_DR) { dr = ir == 9 ? idcode : ir == 4 ? reversed(answer) : 0; bridge = -1; bridge_bit = false; }
 	if (state == UPD_IR) {
 		ir = ir_shift;
-		if (ir == 11) { st.programs++; st.done = st.id_error = synced = started = false; st.bytes = st.frame_words = 0; st.hash = 1469598103934665603ull; byte_bits = 0; window = 0; }
+		if (ir == 11) { st.programs++; st.done = st.id_error = st.crc_error = synced = started = false; st.crc_checks = 0; crc = 0; cleared_at = sim_total_us + st.clear_us; st.bytes = st.frame_words = 0; st.hash = 1469598103934665603ull; byte_bits = 0; window = 0; }
 	}
 }
 

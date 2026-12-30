@@ -1,6 +1,6 @@
 # Program format
 
-`main/web/loader.js` compiles SVF, STAPL, HEX, ELF and BIN files in the browser to this format;
+`main/web/loader.js` compiles SVF, STAPL, Xilinx BIT, HEX, ELF and BIN files in the browser to this format;
 `components/player` and `components/stm32` run it on the board. The board checks everything it reads.
 
 All numbers are little endian. *Number* below means unsigned LEB128 (7 bits per byte,
@@ -34,6 +34,8 @@ Addresses and lengths are multiples of 8, the addresses ascend and the segments 
 
 ## SVF operations
 
+A BIT file becomes the same operations. Its "lines" are steps: 1 IDCODE, 2 clearing, 3 data, 4 CRC, 5 DONE.
+
 `HIR`, `TIR`, `HDR` and `TDR` are merged into the scans. States are numbered as in `jtag_state_t`.
 
 | Code | Name | Operands |
@@ -48,7 +50,7 @@ Addresses and lengths are multiples of 8, the addresses ascend and the segments 
 | 7 | PROGRESS | percent |
 
 SCAN flags: 1 IR, 2 expected TDO follows, 4 compare with the previous expected TDO, 8 mask follows,
-16 previous mask (otherwise all ones), 32 first segment, 64 last segment.
+16 previous mask (otherwise all ones), 32 first segment, 64 last segment. Only PROGRESS may come between the segments of a scan.
 
 ## STAPL byte code
 

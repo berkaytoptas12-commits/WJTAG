@@ -32,7 +32,7 @@ d = open('$real', 'rb').read(); i = 13
 for _ in 'abcd': i += 3 + int.from_bytes(d[i + 1:i + 3], 'big')
 h = 1469598103934665603
 for b in d[i + 5:i + 5 + int.from_bytes(d[i + 1:i + 5], 'big')]: h = (h ^ b) * 1099511628211 & (1 << 64) - 1
-print('hash %016x' % h)").*problem ''" &
+print('hash=%016x' % h)").*problem ''" &
 run 9611 1362D093 "set PROXY a35.bit" "xilinx_flash image.bin" 0 "BAŞARILI" "problem ''" & wait
 cmp -s image.bin <(head -c 70000 9611/flash) && echo "ok    flash equals file: $(cat 9611/sim | grep -o 'erases.*')" || { echo "FAIL  flash differs"; touch failed; }
 [ -e failed ] && exit 1; echo "ALL OK"
