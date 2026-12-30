@@ -41,7 +41,9 @@ Bağlamadan önce:
 1. **VJTAG'ı ölç** (konnektör pin 6 ile GND arası, FPGA kartı açıkken). **3,3 V olmalı.** 1,8 V veya
    2,5 V ise arada seviye dönüştürücü olmadan bağlama: ESP32'nin 3,3 V'u FPGA'ya zarar verebilir.
 2. **H1.18 pini USB 5 V'tur ve TCK'nin tam karşısındadır.** H1'in yönünü GND ve 5 V'u ölçerek doğrula.
-3. FPGA kartı kendi beslemesiyle çalışsın. Kabloları 10-15 cm'den uzun yapma.
+3. FPGA kartı kendi beslemesiyle çalışsın. Kabloları 10-15 cm'den uzun yapma. ESP32 kartını hedefin 3,3 V'undan
+   beslemek istersen **H2.4 (3V3)** ve H2.2 (GND) pinlerini kullan, VSYS'yi değil. Hat en az 500 mA verebilmeli.
+   Bu kablo takılıyken USB'yi ve pili takma.
 4. Kartta gömülü FlashPro varsa JTAG hattını dış konnektöre çevir. MPF300-EVAL-KIT'te dış konnektör
    J32, seçim jumper'ı J28'dir (1-2 kapalı: gömülü FlashPro5). Kendi kartının kılavuzundan doğrula.
 
