@@ -47,6 +47,8 @@ Bağlamadan önce:
 4. Kartta gömülü FlashPro varsa JTAG hattını dış konnektöre çevir. MPF300-EVAL-KIT'te dış konnektör
    J32, seçim jumper'ı J28'dir (1-2 kapalı: gömülü FlashPro5). Kendi kartının kılavuzundan doğrula.
 
+Deneyecek tasarımın yoksa: [`examples/mpf300t-led`](examples/mpf300t-led), LED yakan küçük bir Libero projesi.
+
 Konnektör sırası [Microchip DirectC](https://github.com/microchip-fpga/directc) belgesindendir; kendi
 kartının şemasıyla karşılaştır.
 
