@@ -17,8 +17,8 @@ STM32 **F0, G0, L0 ve C0** çiplerinde JTAG yoktur, bu yüzden bu kartla program
 
 ![Kartın ekranı](docs/ekran.png)
 
-> **Durum:** Emülatörde, simüle edilen PolarFire, Xilinx ve STM32 çipleriyle denendi. Gerçek kartta ve
-> gerçek çiplerde henüz denenmedi. Aşağıdaki sırayı izle.
+> **Durum:** Bütün işlemler emülatörde, simüle edilen PolarFire, Xilinx ve STM32 çipleriyle denendi. Gerçek donanımda kart
+> açıldı ve bir MPF300T'nin IDCODE'u okundu (`5F8131CF`). Gerçek bir çipe **yazma henüz denenmedi**. Aşağıdaki sırayı izle.
 
 ## 1. Bağlantı
 
