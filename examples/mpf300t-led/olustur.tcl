@@ -8,8 +8,14 @@ set LED_VOLT ""          ;# O pinin bankasinin gerilimi (VDDI): 1.2 1.5 1.8 2.5 
 # ---------------------------------------------------------------------------
 proc stop {text} { puts "HATA: $text"; error $text }
 
-if {![regexp {^(MPF[0-9]+[A-Z]*)-([12]?)([A-Z]+[0-9]+)([EI]?)$} [string toupper [string trim $CIP]] - die speed package range]} {
+if {![regexp {^(MPF[0-9]+[A-Z]*)-([12]?)([A-Z]+[0-9]+N?)([EI]?)$} [string toupper [string trim $CIP]] - die speed package range]} {
     stop "CIP satirini cipin ustunde yazdigi gibi doldur, ornek: MPF300T-1FCG1152E"
+}
+# The pins depend on the package, and the IDCODE does not tell it: a wrong one
+# would not be noticed before the design drives the wrong pins.
+set packages {FCG1152 FCG784 FCG784N FCG484 FCVG484 FCSG536}
+if {[string match MPF300* $die] && $package ni $packages} {
+    stop "$die cipinin $package paketi yok. Olanlar: $packages. Cipin ustundeki yaziya yeniden bak."
 }
 if {![regexp {^[A-Z]{1,2}[0-9]{1,2}$} [set LED_PIN [string toupper [string trim $LED_PIN]]]]} {
     stop "LED_PIN satirina kartinin semasindaki FPGA pinini yaz, ornek: F22"

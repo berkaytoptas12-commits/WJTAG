@@ -22,8 +22,11 @@ kullanır, yani kartta kullandığı **tek pin LED'dir**.
 ([Libero 12.5 sürüm notları](https://coredocs.s3.amazonaws.com/Libero/12_5_0/Tool/libero_soc_v12_5_release_notes.pdf)). Diğer
 MPF300T'ler için ücretli lisans gerekebilir.
 
+**Paket adını doğru yaz** (`FCG1152`, `FCG784`, `FCG484`, `FCVG484`, `FCSG536`). Pinlerin yeri pakete bağlıdır, IDCODE ise
+paketi göstermez: programlayıcı yanlış paketi fark edemez.
+
 **LED pinini tahmin etme.** Yanlış pin, karttaki başka bir çipin çıkışıyla çakışabilir.
 
-MPF300-EVAL-KIT için LED4 `F22` pinindedir
+MPF300-EVAL-KIT (`FCG1152`) için LED4 `F22` pinindedir
 ([Microchip'in örnek projesi](https://github.com/Mi-V-Soft-RISC-V/PolarFire-Eval-Kit)). O proje bu pini Libero'nun
 varsayılanı olan 1,8 V ile kullanır.
